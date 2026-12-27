@@ -7,6 +7,8 @@ export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let nextRequestAt = 0;
 
 // Default: retry only the transient overload/rate signals.
+export const isDailyQuotaExceeded = (error) => /GenerateRequestsPerDay|requests per day limit exceeded/i.test(error?.message || '');
+
 const defaultIsRetryable = (e) => /503|429|UNAVAILABLE/.test(e?.message || '');
 
 /**
@@ -29,7 +31,7 @@ export async function withRetry(op, { maxRetries = 5, delayMs = 4000, factor = 1
             nextRequestAt = Date.now() + 4500;
             return await op();
         } catch (error) {
-            if (!isRetryable(error) || attempt >= maxRetries) throw error;
+            if (isDailyQuotaExceeded(error) || !isRetryable(error) || attempt >= maxRetries) throw error;
             console.log(`   ⏳ Retryable error. Waiting ${~~(delay / 1000)}s before retry ${attempt}/${maxRetries}...`);
             const retryAfter = Number(error.message?.match(/Please retry in ([0-9.]+)s/)?.[1] || 0) * 1000;
             await wait(Math.max(delay, retryAfter + 1000));

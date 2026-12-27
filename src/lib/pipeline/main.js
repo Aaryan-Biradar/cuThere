@@ -5,7 +5,7 @@ import { isEvent, analyzeFlyer, findDuplicateAndMerge } from './ai.js';
 import { insertEventToDatabase, normalizeEventDate } from './eventInsert.js';
 import { findCandidates, SAME_ACCOUNT_CONFIRM_MIN, CROSS_ACCOUNT_CONFIRM_MIN } from './dedup.js';
 import { applyMerge } from './eventMerge.js';
-import { withRetry } from './retry.js';
+import { withRetry, isDailyQuotaExceeded } from './retry.js';
 import { buildHosts } from './hosts.js';
 import { isEventActive } from '../client/eventSchedule.js';
 import db from '../server/db.js';
@@ -127,6 +127,7 @@ async function runPipeline() {
         } catch (error) {
             counts.failures++;
             console.error(`   Post ${postId} failed:`, error.message);
+            if (isDailyQuotaExceeded(error)) break;
         }
     }
     console.log(JSON.stringify(counts));
