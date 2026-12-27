@@ -9,9 +9,8 @@ import {
   estimateEndTime,
   formatEventDateTime,
   nextIsoDate,
-  normalizeToIsoDate,
-  to24Hour,
 } from '@/lib/client/eventDateUtils';
+import { eventCalendarDetails, isEventActive } from '@/lib/client/eventSchedule';
 import { getCachedEvent, setCachedEvent } from '@/lib/client/eventsCache';
 import { DEFAULT_EVENT_IMAGE, SITE_TITLE, UNTITLED_EVENT } from '@/lib/client/copy';
 
@@ -36,6 +35,22 @@ export default function EventDetailPage() {
   const [loading, setLoading] = useState(() => !(id && getCachedEvent(id)));
 
   useEffect(() => {
+    if (!event || event.error) return undefined;
+    const refresh = () => {
+      if (!isEventActive(event)) {
+        setEvent(null);
+        setCachedEvent(id, null);
+      }
+    };
+    const timer = window.setInterval(refresh, 1000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [event, id]);
+
+  useEffect(() => {
     if (!id) return undefined;
 
     let cancelled = false;
@@ -51,11 +66,17 @@ export default function EventDetailPage() {
 
     async function fetchEvent() {
       try {
-        const res = await fetch(`/api/events/${id}`);
+        const res = await fetch(`/api/events/${id}`, { cache: 'no-store' });
         const data = await res.json();
         if (cancelled) return;
-        if (data?.error) {
-          if (!cached) setEvent(null);
+        if (res.status === 404) {
+          setEvent(null);
+          setCachedEvent(id, null);
+        } else if (!res.ok || data?.error) {
+          if (!cached) setEvent({ error: 'Unable to load event.' });
+        } else if (!isEventActive(data)) {
+          setEvent(null);
+          setCachedEvent(id, null);
         } else {
           setEvent(data);
           // Cache everything EXCEPT the live rsvp_count (we always refetch that fresh).
@@ -132,7 +153,7 @@ export default function EventDetailPage() {
           <ChevronLeftIcon />
           Back
         </a>
-        <p className="mt-8 text-base font-medium text-slate-600">Event not found.</p>
+        <p className="mt-8 text-base font-medium text-slate-600">{event?.error || 'Event not found.'}</p>
       </main>,
       { hideFooterOnMobile: true }
     );
@@ -140,14 +161,13 @@ export default function EventDetailPage() {
 
   const imageSrc = event.displayUrl || DEFAULT_EVENT_IMAGE;
 
-  const startTime24 = to24Hour(event.time);
-  const estimatedEnd = estimateEndTime(startTime24);
-
-  // Normalize whatever date format we have into YYYY-MM-DD for the calendar button
-  // (handles ISO passthrough, "Month Day", ordinals, academic-year pivot).
-  const parsedDateStr = normalizeToIsoDate(event.date || event.event_date);
-  // Only pass times if we have a valid YYYY-MM-DD date and a parseable time
-  const hasValidDate = Boolean(parsedDateStr);
+  const calendar = eventCalendarDetails(event);
+  const estimatedEnd = calendar?.startTime && !calendar.endTime
+    ? estimateEndTime(calendar.startTime)
+    : null;
+  const calendarEndDate = estimatedEnd?.wrapsPastMidnight
+    ? nextIsoDate(calendar.endDate)
+    : calendar?.endDate;
 
   const eventButtons = (
     <div className="flex w-full min-w-0 flex-row flex-nowrap gap-2 sm:gap-3">
@@ -156,12 +176,9 @@ export default function EventDetailPage() {
           name={event.title || UNTITLED_EVENT}
           options={['Apple', 'Google', 'Outlook.com']}
           location={event.location || ''}
-          {...(hasValidDate ? { startDate: parsedDateStr } : {})}
-          {...(hasValidDate && startTime24 ? { startTime: startTime24 } : {})}
-          {...(hasValidDate && estimatedEnd ? { endTime: estimatedEnd.time } : {})}
-          {...(hasValidDate && estimatedEnd?.wrapsPastMidnight
-            ? { endDate: nextIsoDate(parsedDateStr) } // +90min estimate crossed midnight → ends the NEXT day
-            : {})}
+          {...(calendar ? { startDate: calendar.startDate, endDate: calendarEndDate } : {})}
+          {...(calendar?.startTime ? { startTime: calendar.startTime } : {})}
+          {...(calendar?.endTime || estimatedEnd ? { endTime: calendar?.endTime || estimatedEnd.time } : {})}
           timeZone={process.env.NEXT_PUBLIC_TIMEZONE || 'America/Toronto'}
           description={event.description || ''}
           lightMode="light"

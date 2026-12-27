@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { parseEventDate } from '@/lib/client/eventDateUtils';
+import { eventSchedule, isEventActive, torontoDate } from '@/lib/client/eventSchedule';
 import { getCachedEvents, setCachedEvents } from '@/lib/client/eventsCache';
 
 const DEFAULT_TAG_PILLS = ['All'];
@@ -10,22 +10,6 @@ const DEFAULT_TAG_PILLS = ['All'];
 const PINNED_TAGS = process.env.NEXT_PUBLIC_PINNED_TAGS
   ? process.env.NEXT_PUBLIC_PINNED_TAGS.split(',').map((t) => t.trim()).filter(Boolean)
   : ['Free Food'];
-
-function eventDateField(event) {
-  return event?.date ?? event?.event_date;
-}
-
-function startOfDay(date) {
-  const copy = new Date(date);
-  copy.setHours(0, 0, 0, 0);
-  return copy;
-}
-
-function addDays(date, amount) {
-  const copy = new Date(date);
-  copy.setDate(copy.getDate() + amount);
-  return copy;
-}
 
 export function slugifySection(title) {
   return `section-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
@@ -59,33 +43,64 @@ function uniqueByEventId(items) {
  * @returns {{ events: any[], loading: boolean, sections: Array<{title: string, sectionId: string, events: any[]}>, pillLabels: string[] }}
  */
 export function useEvents() {
-  const [events, setEvents] = useState(() => getCachedEvents() ?? []);
-  // Only show the loading state on a cold cache; a warm cache renders instantly.
-  const [loading, setLoading] = useState(() => getCachedEvents() === null);
+  const [loadedEvents, setEvents] = useState(() => getCachedEvents() ?? []);
+  const [now, setNow] = useState(Date.now);
+  const events = useMemo(() => loadedEvents.filter(event => isEventActive(event, now)), [loadedEvents, now]);
 
   useEffect(() => {
+    const refreshClock = () => setNow(Date.now());
+    const timer = window.setInterval(refreshClock, 1000);
+    window.addEventListener('focus', refreshClock);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshClock);
+    };
+  }, []);
+  // Only show the loading state on a cold cache; a warm cache renders instantly.
+  const [loading, setLoading] = useState(() => getCachedEvents() === null);
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    let pending = false;
     async function fetchEvents() {
+      if (pending || cancelled) return;
+      pending = true;
       try {
-        const res = await fetch('/api/events');
+        const res = await fetch('/api/events', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`Events request failed: ${res.status}`);
         const data = await res.json();
-        if (Array.isArray(data)) {
-          // /api/events rows come pre-normalized by mapEventRow (tags always an array,
-          // category always set), so they're usable as-is.
-          setEvents(data);
-          setCachedEvents(data);
-        } else if (getCachedEvents() === null) {
-          setEvents([]);
-        }
-      } catch (error) {
-        // Keep showing cached data if we have it; only clear on a cold cache.
-        if (getCachedEvents() === null) setEvents([]);
+        if (!Array.isArray(data)) throw new Error('Invalid events response');
+        if (cancelled) return;
+        setEvents(data);
+        setCachedEvents(data);
+        setLoadError(false);
+      } catch {
+        if (cancelled) return;
+        // Keep any active cached data on transient request failures.
+        setLoadError(getCachedEvents() === null);
       } finally {
-        setLoading(false);
+        pending = false;
+        if (!cancelled) setLoading(false);
       }
     }
 
     fetchEvents();
-  }, []);
+    window.addEventListener('focus', fetchEvents);
+    const timer = window.setInterval(fetchEvents, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', fetchEvents);
+    };
+  }, [retry]);
+
+  function retryEvents() {
+    setLoadError(false);
+    setLoading(true);
+    setRetry(previous => previous + 1);
+  }
 
   const activeTags = useMemo(() => {
     const tags = new Set();
@@ -99,26 +114,17 @@ export function useEvents() {
   // Hide sections (categories or "This Week") that have no upcoming events,
   // so empty "0 events" placeholders don't clutter the home page.
   const sections = useMemo(() => {
-    const today = startOfDay(new Date());
-    const weekEnd = addDays(today, Number(process.env.NEXT_PUBLIC_THIS_WEEK_DAYS) || 7);
+    const weekEnd = new Date(`${torontoDate(now)}T00:00:00Z`);
+    weekEnd.setUTCDate(weekEnd.getUTCDate() + (Number(process.env.NEXT_PUBLIC_THIS_WEEK_DAYS) || 7));
+    const weekEndDate = weekEnd.toISOString().slice(0, 10);
 
-    // 1. Deduplicate and Sort as you already do
-    const sorted = uniqueByEventId([...events]).sort((a, b) => {
-      const aDate = parseEventDate(eventDateField(a))?.getTime() || Number.POSITIVE_INFINITY;
-      const bDate = parseEventDate(eventDateField(b))?.getTime() || Number.POSITIVE_INFINITY;
+    const futureEvents = uniqueByEventId([...events]).sort((a, b) => {
+      const aDate = eventSchedule(a)?.startAt || Number.POSITIVE_INFINITY;
+      const bDate = eventSchedule(b)?.startAt || Number.POSITIVE_INFINITY;
       return aDate - bDate;
     });
 
-    const futureEvents = sorted.filter((event) => {
-      const eventDate = parseEventDate(eventDateField(event));
-      if (!eventDate) return false;
-      return eventDate.getTime() >= today.getTime();
-    });
-
-    const weekEvents = futureEvents.filter((event) => {
-      const eventDate = parseEventDate(eventDateField(event));
-      return eventDate <= weekEnd;
-    });
+    const weekEvents = futureEvents.filter(event => torontoDate(eventSchedule(event).startAt) <= weekEndDate);
 
     // Build a section per tag, then order them: pinned tags (e.g. Free Food)
     // first, then whichever tag has the most upcoming events, name as tiebreaker.
@@ -146,7 +152,7 @@ export function useEvents() {
       { title: 'This Week', sectionId: slugifySection('This Week'), events: weekEvents },
       ...tagSections,
     ].filter((section) => section.events.length > 0);
-  }, [events, activeTags]);
+  }, [events, activeTags, now]);
 
   // Keep the filter pills in sync with the sections that are actually shown,
   // so a pill never scrolls to a section that isn't there.
@@ -162,5 +168,5 @@ export function useEvents() {
     return ordered;
   }, [sections]);
 
-  return { events, loading, sections, pillLabels };
+  return { events, loading, loadError, retryEvents, sections, pillLabels, now };
 }

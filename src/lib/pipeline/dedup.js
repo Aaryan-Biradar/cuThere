@@ -1,4 +1,5 @@
 import db from '../server/db.js';
+import { isEventActive } from '../client/eventSchedule.js';
 import { isPlaceholder, ISO_DATE } from './placeholders.js';
 import { parseJsonArray } from '../server/events.js';
 
@@ -150,9 +151,9 @@ export async function findCandidates({ incoming, hostUsernames, normalizedDate }
         sameSql += ` AND e.event_date IN (${window.map(() => '?').join(', ')})`;
         sameArgs.push(...window);
     }
-    sameSql += ` GROUP BY e.event_id`;
+    sameSql += ` AND NOT EXISTS (SELECT 1 FROM IGNORED_POST i WHERE i.post_id = e.event_id) GROUP BY e.event_id`;
 
-    const sameRows = (await db.execute({ sql: sameSql, args: sameArgs })).rows.map(hydrate);
+    const sameRows = (await db.execute({ sql: sameSql, args: sameArgs })).rows.map(hydrate).filter((event) => isEventActive(event));
     const sameAccountIds = new Set(sameRows.map((r) => r.event_id));
 
     result.sameAccount = sameRows
@@ -165,9 +166,9 @@ export async function findCandidates({ incoming, hostUsernames, normalizedDate }
     // (this is the guard against look-alike-but-different events like the two "Shawarma Fest" posts). ----
     if (window) {
         const crossRows = (await db.execute({
-            sql: `${AGG_SELECT} WHERE e.event_date = ? GROUP BY e.event_id`,
+            sql: `${AGG_SELECT} WHERE e.event_date = ? AND NOT EXISTS (SELECT 1 FROM IGNORED_POST i WHERE i.post_id = e.event_id) GROUP BY e.event_id`,
             args: [normalizedDate],
-        })).rows.map(hydrate);
+        })).rows.map(hydrate).filter((event) => isEventActive(event));
 
         result.crossAccount = crossRows
             .filter((c) => !sameAccountIds.has(c.event_id)) // anything sharing a host is "same account"

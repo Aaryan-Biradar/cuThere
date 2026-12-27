@@ -2,18 +2,14 @@
 
 import Link from 'next/link';
 import { LocationPinIcon } from '@/components/icons';
-import { formatEventDateTime, parseEventDate } from '@/lib/client/eventDateUtils';
+import { formatEventDateTime } from '@/lib/client/eventDateUtils';
+import { eventDateRange, torontoDate } from '@/lib/client/eventSchedule';
 import { DEFAULT_EVENT_LOCATION, UNTITLED_EVENT } from '@/lib/client/copy';
 
 function isTodayEvent(dateString) {
-  const eventDate = parseEventDate(dateString);
-  if (!eventDate) return false;
-  const today = new Date();
-  return (
-    eventDate.getFullYear() === today.getFullYear() &&
-    eventDate.getMonth() === today.getMonth() &&
-    eventDate.getDate() === today.getDate()
-  );
+  const range = eventDateRange(dateString);
+  const today = torontoDate();
+  return range !== null && range.first <= today && today <= range.last;
 }
 
 export default function EventCard({ event, layout = 'carousel' }) {

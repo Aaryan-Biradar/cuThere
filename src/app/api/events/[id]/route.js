@@ -1,53 +1,30 @@
 import { NextResponse } from 'next/server';
-import { unstable_cache } from 'next/cache';
 import db from '@/lib/server/db';
-import {
-  EVENT_SELECT_BASE,
-  mapEventRow,
-  countRsvps,
-  EVENTS_REVALIDATE_SECONDS,
-} from '@/lib/server/events';
+import { EVENT_SELECT_BASE, EVENT_VISIBLE, EVENT_NO_CACHE_HEADERS, mapEventRow, countRsvps } from '@/lib/server/events';
+import { isEventActive } from '@/lib/client/eventSchedule';
 
 export const dynamic = 'force-dynamic';
 
-// The event is once-a-night data → cached under the shared 'events' tag. RSVP count is fetched
-// live below, since it changes as users RSVP.
-const getEventCore = unstable_cache(
-  async (id) => {
+export async function GET(_request, { params }) {
+  const { id } = await params;
+  try {
     const eventResult = await db.execute({
       sql: `
         ${EVENT_SELECT_BASE}
-        WHERE e.event_id = ?
+        WHERE e.event_id = ? AND ${EVENT_VISIBLE}
         GROUP BY e.event_id
       `,
       args: [id]
     });
     const eventRaw = eventResult.rows[0];
-    return eventRaw ? mapEventRow(eventRaw) : null;
-  },
-  ['event-core'],
-  { tags: ['events'], revalidate: EVENTS_REVALIDATE_SECONDS }
-);
-
-export async function GET(_request, { params }) {
-  const { id } = await params;
-
-  try {
-    const event = await getEventCore(id); // cached
-
-    if (!event) {
-      return NextResponse.json({ error: 'Event not found' }, { status: 404 });
+    const event = eventRaw ? mapEventRow(eventRaw) : null;
+    if (!event || !isEventActive(event)) {
+      return NextResponse.json({ error: 'Event not found' }, { status: 404, headers: EVENT_NO_CACHE_HEADERS });
     }
-
-    // RSVP count — kept LIVE (changes as users RSVP, so it isn't cached with the event)
     const rsvp_count = await countRsvps(id);
-
-    return NextResponse.json({
-      ...event,
-      rsvp_count,
-    });
+    return NextResponse.json({ ...event, rsvp_count }, { headers: EVENT_NO_CACHE_HEADERS });
   } catch (error) {
     console.error('Error fetching event by ID:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500, headers: EVENT_NO_CACHE_HEADERS });
   }
 }

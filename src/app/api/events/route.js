@@ -1,38 +1,25 @@
 import { NextResponse } from 'next/server';
-import { unstable_cache } from 'next/cache';
 import db from '@/lib/server/db';
-import { EVENT_SELECT_BASE, mapEventRow, EVENTS_REVALIDATE_SECONDS } from '@/lib/server/events';
+import { EVENT_SELECT_BASE, EVENT_VISIBLE, EVENT_NO_CACHE_HEADERS, mapEventRow } from '@/lib/server/events';
+import { isEventActive } from '@/lib/client/eventSchedule';
 
-// Keep the route dynamic (runs per request, no build-time static generation / build-time DB call);
-// the DB read below is what's cached, via unstable_cache + the 'events' tag.
 export const dynamic = 'force-dynamic';
 
-// Shared server cache: the DB is queried only on a cache miss, then the result is reused until
-// the `revalidate` window (EVENTS_REVALIDATE_SECONDS) elapses and the next request refreshes it.
-const getEvents = unstable_cache(
-  async () => {
+export async function GET() {
+  try {
     const result = await db.execute({
       sql: `
         ${EVENT_SELECT_BASE}
+        WHERE ${EVENT_VISIBLE}
         GROUP BY e.event_id
       `,
       args: []
     });
-
-    // Map the stringified tag and host arrays to JS arrays properly
-    return result.rows.map(mapEventRow);
-  },
-  ['events-all'],
-  { tags: ['events'], revalidate: EVENTS_REVALIDATE_SECONDS }
-);
-
-// GET /api/events
-export async function GET() {
-  try {
-    const mappedEvents = await getEvents();
-    return NextResponse.json(mappedEvents);
+    const now = Date.now();
+    const events = result.rows.map(mapEventRow).filter(event => isEventActive(event, now));
+    return NextResponse.json(events, { headers: EVENT_NO_CACHE_HEADERS });
   } catch (error) {
     console.error('Error fetching events from DB:', error);
-    return NextResponse.json([], { status: 500 });
+    return NextResponse.json([], { status: 500, headers: EVENT_NO_CACHE_HEADERS });
   }
 }

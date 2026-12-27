@@ -6,10 +6,11 @@ import Hero from '@/components/Hero';
 import SearchAndPills from '@/components/SearchAndPills';
 import SearchResultsSection from '@/components/SearchResultsSection';
 import { SiteFooter, SiteHeader } from '@/components/SiteChrome';
+import { isEventActive } from '@/lib/client/eventSchedule';
 import { slugifySection, useEvents } from '@/lib/client/useEvents';
 
 export default function HomePage() {
-  const { loading, sections, pillLabels } = useEvents();
+  const { loading, loadError, retryEvents, sections, pillLabels, now } = useEvents();
   const [activePill, setActivePill] = useState('All');
 
   // Search state
@@ -38,10 +39,11 @@ export default function HomePage() {
 
     setIsSearching(true);
     try {
-      const res = await fetch(`/api/events/search?q=${encodeURIComponent(query)}`);
+      const res = await fetch(`/api/events/search?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`Search request failed: ${res.status}`);
       const data = await res.json();
       if (reqId !== searchRequestRef.current) return;
-      setSearchResults(data);
+      setSearchResults(Array.isArray(data) ? data : []);
     } catch (err) {
       if (reqId !== searchRequestRef.current) return;
       console.error(err);
@@ -81,10 +83,15 @@ export default function HomePage() {
             <span className="ml-3 font-medium text-slate-600">Searching database...</span>
         </section>
       ) : isSearchActive ? (
-        <SearchResultsSection query={activeSearchQuery} events={searchResults} />
+        <SearchResultsSection query={activeSearchQuery} events={searchResults.filter(event => isEventActive(event, now))} />
       ) : (
         <section id="events" className="mx-auto max-w-7xl pb-10">
-          {sections.length === 0 ? (
+          {loadError ? (
+            <div className="px-4 py-10 text-sm text-[#6B7280] sm:px-6 lg:px-12">
+              Unable to load events.{' '}
+              <button type="button" onClick={retryEvents} className="font-semibold text-university-red underline">Retry</button>
+            </div>
+          ) : sections.length === 0 ? (
             <p className="px-4 py-10 text-sm text-[#6B7280] sm:px-6 lg:px-12">
               No upcoming events right now. Check back soon!
             </p>

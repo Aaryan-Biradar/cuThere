@@ -2,6 +2,8 @@
  * Shared parsing + display for event dates and times (cards, detail page, home carousels).
  */
 
+import { eventDateRange } from './eventSchedule.js';
+
 function isTbaLike(s) {
   const t = String(s).trim();
   if (!t) return true;
@@ -16,19 +18,11 @@ export function parseEventDate(dateString) {
   const trimmed = String(dateString).trim();
   if (!trimmed || isTbaLike(trimmed)) return null;
 
-  const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (isoMatch) {
-    const y = Number(isoMatch[1]);
-    const month = Number(isoMatch[2]);
-    const day = Number(isoMatch[3]);
-    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-    const d = new Date(y, month - 1, day);
-    if (Number.isNaN(d.getTime())) return null;
-    // Common DB / export placeholders for “no real date”
-    if (y === 1970 && month === 1 && day === 1) return null;
-    if (y === 1 && month === 1 && day === 1) return null;
-    if (y === 0) return null;
-    return d;
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    const range = eventDateRange(trimmed);
+    if (!range) return null;
+    const [year, month, day] = range.first.split('-').map(Number);
+    return new Date(year, month - 1, day);
   }
 
   const cleaned = trimmed.replace(/\b(\d+)(st|nd|rd|th)\b/gi, '$1');
@@ -85,7 +79,9 @@ export function formatEventDateTime(date, time, options = {}) {
   if (!parsed) {
     return timeIsPresent(time) ? `Date Unknown · ${String(time).trim()}` : 'Date Unknown';
   }
-  const dateLabel = formatParsed(parsed, options);
+  const range = eventDateRange(raw);
+  const end = range && range.first !== range.last ? parseEventDate(range.last) : null;
+  const dateLabel = end ? `${formatParsed(parsed, options)} – ${formatParsed(end, options)}` : formatParsed(parsed, options);
   return timeIsPresent(time) ? `${dateLabel} · ${String(time).trim()}` : dateLabel;
 }
 

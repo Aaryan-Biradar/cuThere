@@ -34,23 +34,21 @@ async function getMasterTags() {
 
 // Quick filter: asks Gemini if a post is actually an event or not
 // Now accepts a raw ArrayBuffer instead of fetching from a URL
-export async function isEvent(imageBuffer, caption) {
+export async function isEvent(imageBuffer, caption, postTimestamp) {
     const base64Image = Buffer.from(imageBuffer).toString("base64");
 
     const response = await ai.models.generateContent({
         model: MODEL,
         contents: [
-            `Instructions: Look at this image and caption. Is this promoting a specific event (with a date, time, and location)? at least 2/3 of these must be present. Respond with ONLY "yes" or "no", nothing else.`,
-            `Caption: ${caption}`,
+            `Instructions: Look at this image and caption. Is this advertising a specific upcoming or scheduled event? A date alone is enough if it clearly advertises an event. Reject recaps, cancellations, unrelated announcements, and registration deadlines without a scheduled event date. Respond with ONLY "yes" or "no", nothing else.`,
+            `Post published: ${postTimestamp}. Caption: ${caption}`,
             { inlineData: { data: base64Image, mimeType: "image/jpeg" } }
         ]
     });
 
-    // Word-boundary match: accepts formatting drift like "Yes." or "**yes**" while still
-    // rejecting "no"/empty/garbage. A false "no" is irreversible (the post gets blacklisted
-    // in IGNORED_POST), so leniency on the "yes" side is the safer asymmetry.
-    const answer = (response.text ?? '').trim().toLowerCase();
-    return /\byes\b/.test(answer);
+    const answer = (response.text ?? '').trim().toLowerCase().replace(/[*_.!]/g, '').trim();
+    if (answer !== 'yes' && answer !== 'no') throw new Error('Invalid event classification');
+    return answer === 'yes';
 }
 
 // Gemini often wraps JSON replies in markdown fences; strip them before parsing.
@@ -59,7 +57,7 @@ function parseGeminiJson(text) {
 }
 
 // Now accepts a raw ArrayBuffer instead of fetching from a URL
-export async function analyzeFlyer(imageBuffer, caption) {
+export async function analyzeFlyer(imageBuffer, caption, postTimestamp) {
     const masterTags = await getMasterTags();
 
     // 1. We tell the AI exactly what we want in the prompt
@@ -73,10 +71,10 @@ export async function analyzeFlyer(imageBuffer, caption) {
         Do not invent new tags. If none apply, return an empty array [].
 
         CRITICAL RULE FOR DATES:
-        The "date" should just be the month and the day (e.g., "March 20" or "April 5"). Do not include the year or the day of the week (like "Tuesday, ").
+        Use YYYY-MM-DD if the flyer specifies a year; otherwise use the month and day. For date ranges provide both complete dates separated by " - ". Preserve explicit years. Never invent a date or year. Use Date TBA for unknown dates, non-event posts, or recurring events without a specific occurrence. Do not substitute the registration deadline for the event date.
 
         CRITICAL RULE FOR TIMES:
-        The "time" should be in the format like "1:00PM" or "11:00AM - 2:00PM" if it's a range.
+        Use a time range such as "11:00AM - 2:00PM" when both endpoints are available, a single time such as "1:00PM" for a start only, "All day" only if explicitly all-day, or "Time TBA" if not specified. Do not invent an end time.
 
         CRITICAL RULE FOR LOCATIONS:
         The "location" should be the full name of the building. Use the following key to map Carleton building codes to their full names:
@@ -103,7 +101,7 @@ ${buildingMapLines}
         model: MODEL,
         contents: [
             `Instructions: ${prompt}`,
-            `Event Caption: ${caption}`,
+            `Post published: ${postTimestamp}. Event Caption: ${caption}`,
             { inlineData: { data: base64Image, mimeType: "image/jpeg" } }
         ]
     });
@@ -111,7 +109,11 @@ ${buildingMapLines}
     // 4. Boom! You have your structured data.
     console.log("🤖 Gemini raw response:", response.text);
 
-    return parseGeminiJson(response.text);
+    const parsed = parseGeminiJson(response.text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.eventName !== 'string' || typeof parsed.date !== 'string') {
+        throw new Error('Invalid event extraction');
+    }
+    return parsed;
 }
 
 

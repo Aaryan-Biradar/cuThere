@@ -119,7 +119,7 @@ export async function applyMerge({ db = defaultDb, survivorEventId, merged, cont
 
     // Record the absorbed/contributing post so the scraper's next re-fetch is skipped cheaply
     // (IGNORED_POST is already checked in runPipeline).
-    if (contributingPost.postId) {
+    if (contributingPost.postId && String(contributingPost.postId) !== String(survivorEventId)) {
         stmts.push({ sql: `INSERT OR IGNORE INTO IGNORED_POST (post_id) VALUES (?)`, args: [contributingPost.postId] });
     }
 

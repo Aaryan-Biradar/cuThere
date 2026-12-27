@@ -11,8 +11,10 @@ import db from './db.js';
 // Default category shown when an event has no tags.
 const DEFAULT_CATEGORY = 'Uncategorized';
 
-// 10h — used as the `revalidate` safety net for the cached events reads.
-export const EVENTS_REVALIDATE_SECONDS = 60 * 60 * 10;
+// Moderation and deduplication may hide an already-ingested row without deleting history.
+export const EVENT_VISIBLE = `NOT EXISTS (SELECT 1 FROM IGNORED_POST i WHERE i.post_id = e.event_id)`;
+
+export const EVENT_NO_CACHE_HEADERS = { 'Cache-Control': 'no-store' };
 
 // Core event SELECT: the 8 aliased columns plus the aggregated tags/hosts arrays, with the LEFT
 // JOINs onto categories and organizations. Callers append their own WHERE / GROUP BY / ORDER /

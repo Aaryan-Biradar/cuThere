@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import db from '@/lib/server/db';
-import { EVENT_SELECT_BASE, mapEventRow } from '@/lib/server/events';
+import { EVENT_SELECT_BASE, EVENT_VISIBLE, EVENT_NO_CACHE_HEADERS, mapEventRow } from '@/lib/server/events';
+
+import { isEventActive } from '@/lib/client/eventSchedule';
+
+export const dynamic = 'force-dynamic';
 
 // Columns matched against the (lowercased) search query, in OR. These use the matching
 // subquery's own aliases (e2/c2/o2), NOT the outer aggregate's — see the WHERE note below.
@@ -21,7 +25,7 @@ export async function GET(request) {
 
     // Fallback: If no query, return empty list (frontend handles reverting to full list)
     if (!q || !q.trim()) {
-      return NextResponse.json([]);
+      return NextResponse.json([], { headers: EVENT_NO_CACHE_HEADERS });
     }
 
     // Escape LIKE metacharacters so "%"/"_" in the query match literally instead of acting
@@ -37,7 +41,7 @@ export async function GET(request) {
     const result = await db.execute({
       sql: `
         ${EVENT_SELECT_BASE}
-        WHERE e.event_id IN (
+        WHERE ${EVENT_VISIBLE} AND e.event_id IN (
           SELECT e2.event_id
           FROM EVENT e2
           LEFT JOIN CATEGORIZED_AS et2 ON e2.event_id = et2.event_id
@@ -52,11 +56,12 @@ export async function GET(request) {
       args: SEARCH_COLUMNS.map(() => searchQuery)
     });
 
-    const mappedEvents = result.rows.map(mapEventRow);
+    const now = Date.now();
+    const mappedEvents = result.rows.map(mapEventRow).filter(event => isEventActive(event, now));
 
-    return NextResponse.json(mappedEvents);
+    return NextResponse.json(mappedEvents, { headers: EVENT_NO_CACHE_HEADERS });
   } catch (error) {
     console.error('Error executing SQL search capability:', error);
-    return NextResponse.json([], { status: 500 });
+    return NextResponse.json([], { status: 500, headers: EVENT_NO_CACHE_HEADERS });
   }
 }

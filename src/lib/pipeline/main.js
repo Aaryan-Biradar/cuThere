@@ -1,178 +1,131 @@
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { put } from '@vercel/blob';
 import { scrapeLatestPost } from './scraper.js';
 import { isEvent, analyzeFlyer, findDuplicateAndMerge } from './ai.js';
 import { insertEventToDatabase, normalizeEventDate } from './eventInsert.js';
 import { findCandidates, SAME_ACCOUNT_CONFIRM_MIN, CROSS_ACCOUNT_CONFIRM_MIN } from './dedup.js';
 import { applyMerge } from './eventMerge.js';
-import { wait, withRetry } from './retry.js';
+import { withRetry } from './retry.js';
 import { buildHosts } from './hosts.js';
+import { isEventActive } from '../client/eventSchedule.js';
 import db from '../server/db.js';
 
-async function runPipeline() {
-    console.log("=== 🚀 CuThere Pipeline Starting ===\n");
+async function processPost(post) {
+    const postId = String(post.id);
+    const existing = await db.execute({
+        sql: 'SELECT event_id FROM EVENT WHERE event_id = ? UNION SELECT post_id FROM IGNORED_POST WHERE post_id = ?',
+        args: [postId, postId],
+    });
+    if (existing.rows.length) return 'existing';
 
-    // STEP 1: Scrape the latest posts from Instagram
-    console.log("--- Step 1: Scraping Instagram ---");
-    const posts = await scrapeLatestPost();
-    console.log(`   Found ${posts.length} post(s) to process.\n`);
+    if (!post.displayUrl) throw new Error('Missing flyer URL');
+    const imageResponse = await fetch(post.displayUrl, { signal: AbortSignal.timeout(30000) });
+    if (!imageResponse.ok) throw new Error(`Flyer fetch failed (${imageResponse.status})`);
+    const mimeType = imageResponse.headers.get('content-type') || '';
+    if (!mimeType.startsWith('image/')) throw new Error('Flyer response is not an image');
+    const imageBuffer = await imageResponse.arrayBuffer();
+    if (!imageBuffer.byteLength) throw new Error('Empty flyer image');
 
-    for (const post of posts) {
-        try {
-            if (post.id == null || post.id === 'undefined') { // null, undefined, or literal string 'undefined'
-                console.log(`   ⏭️  Invalid post ID. Skipping.`);
-                continue;
-            }
-            const postId = post.id;
-            console.log(`\n--- Processing Post ID: ${postId} ---`);
-            console.log(`   Caption: "${post.caption?.substring(0, 50)}..."`);
-
-            // STEP 2: Check if this post already exists in the DB
-        const result = await db.execute({
-            sql: `SELECT event_id FROM EVENT WHERE event_id = ?`,
-            args: [postId]
-        });
-        const existingEvent = result.rows[0];
-
-        if (existingEvent) {
-            console.log(`   ⏭️  Already in events database. Skipping.`);
-            continue;
-        }
-
-        const ignoredResult = await db.execute({
-            sql: `SELECT post_id FROM IGNORED_POST WHERE post_id = ?`,
-            args: [postId]
-        });
-        const existingIgnored = ignoredResult.rows[0];
-
-        if (existingIgnored) {
-            console.log(`   ⏭️  Previously marked as NON-EVENT. Skipping.`);
-            continue;
-        }
-
-        // STEP 2.5: Fetch the image ONCE — we'll reuse this buffer for AI + Blob upload
-        console.log("   📸 Fetching event flyer image...");
-        const imageResponse = await fetch(post.displayUrl);
-        if (!imageResponse.ok) {
-            // Expired/broken CDN URL. Skip this run WITHOUT blacklisting: feeding the error-page
-            // bytes to Gemini could mark a real event as "not an event" (permanent IGNORED_POST
-            // entry) or store garbage bytes as the permanent flyer.
-            throw new Error(`Flyer fetch failed (${imageResponse.status}) for ${post.displayUrl}`);
-        }
-        const imageBuffer = await imageResponse.arrayBuffer();
-
-        // STEP 3: Filter — ask Gemini if this is actually an event
-        console.log("   🔍 Checking if post is an event...");
-        const eventCheck = await withRetry(() => isEvent(imageBuffer, post.caption));
-
-        if (!eventCheck) {
-            console.log(`   ⏭️  Not an event. Saving ID to ignore list to save AI tokens on next run.`);
-            await db.execute({
-                sql: `INSERT INTO IGNORED_POST (post_id) VALUES (?)`,
-                args: [postId]
-            });
-            continue;
-        }
-        console.log("   ✅ Confirmed as an event!");
-
-        // STEP 4: Send the image + caption to Gemini for full analysis
-        console.log("   🤖 Analyzing with Gemini AI...");
-        const eventData = await withRetry(() => analyzeFlyer(imageBuffer, post.caption));
-        console.log("   Parsed event data:", eventData);
-
-        // STEP 4.5: Normalize the event date into a sortable YYYY-MM-DD format
-        if (eventData.date) {
-            const normalizedDate = normalizeEventDate(post.timestamp, eventData.date);
-            console.log(`   📅 Normalized date: "${eventData.date}" → "${normalizedDate}"`);
-            eventData.date = normalizedDate;
-        }
-
-        // STEP 5: Upload the image buffer to Vercel Blob for permanent storage
-        console.log("   ☁️  Uploading flyer to Vercel Blob...");
-        const filename = `event-flyers/${Date.now()}-${postId}.jpg`;
-        const blob = await put(filename, imageBuffer, {
-            access: 'public',
-            token: process.env.BLOB_READ_WRITE_TOKEN
-        });
-        const permanentImageUrl = blob.url;
-        console.log(`   🔗 Permanent URL: ${permanentImageUrl}`);
-
-        // STEP 6: Detect duplicates, then either MERGE into an existing event or INSERT a new one
-        const hostUsernames = buildHosts(post.ownerUsername, post.ownerFullName, post.coauthorProducers)
-            .map((h) => h.username);
-
-        try {
-            // Cheap prefilter first — only spend a Gemini call when there's something to compare against.
-            const { sameAccount, crossAccount } = await findCandidates({
-                incoming: eventData,
-                hostUsernames,
-                normalizedDate: eventData.date,
-            });
-            const candidates = [...sameAccount, ...crossAccount];
-
-            let dedup = { isDuplicate: false };
-            if (candidates.length > 0) {
-                console.log(`   🔎 ${candidates.length} possible duplicate(s) — confirming with Gemini...`);
-                dedup = await withRetry(() => findDuplicateAndMerge({
-                    // Use the raw caption as the description so it's comparable to candidates'
-                    // stored event_description (also the caption).
-                    incoming: { ...eventData, description: post.caption, hosts: hostUsernames, post_timestamp: post.timestamp },
-                    candidates,
-                }));
-            }
-
-            const matched = candidates.find((c) => c.event_id === dedup.matchedEventId);
-            const threshold = matched?.path === 'cross' ? CROSS_ACCOUNT_CONFIRM_MIN : SAME_ACCOUNT_CONFIRM_MIN;
-
-            if (dedup.isDuplicate && matched && dedup.confidence >= threshold) {
-                console.log(`   🔗 Duplicate of ${matched.event_id} (confidence ${dedup.confidence}). Merging — ${dedup.reasoning}`);
-                await applyMerge({
-                    db,
-                    survivorEventId: matched.event_id, // keep the existing (older) row for stable links/RSVPs
-                    merged: dedup.merged,
-                    contributingPost: {
-                        postId,
-                        ownerUsername: post.ownerUsername,
-                        ownerFullName: post.ownerFullName,
-                        coauthorProducers: post.coauthorProducers,
-                        displayUrl: permanentImageUrl,
-                        postUrl: post.url,
-                        postTimestamp: post.timestamp,
-                    },
-                    absorbedEventId: null, // live flow: the incoming post was never inserted
-                });
-                console.log(`   ✅ Merged into event ${matched.event_id}`);
-            } else {
-                console.log("   💾 Inserting new event into Database...");
-                const insertResult = await insertEventToDatabase(eventData, postId, {
-                    ownerUsername: post.ownerUsername,
-                    ownerFullName: post.ownerFullName,
-                    coauthorProducers: post.coauthorProducers,
-                    displayUrl: permanentImageUrl, // ← Permanent Vercel Blob URL instead of expiring Apify URL
-                    caption: post.caption,
-                    postUrl: post.url,
-                    postTimestamp: post.timestamp,
-                });
-                console.log(`   ✅ Inserted! Event ID: ${insertResult.eventId}`);
-            }
-        } catch (error) {
-            console.error("   ❌ Pipeline Failed:", error.message);
-            console.log("   ⏭️  Continuing to next post...");
-            continue; // Skip this post and continue with the next one
-        }
-        } catch (error) {
-            console.error(`   ❌ Error in post processing loop:`, error.message);
-        }
-        
-        // Small baseline delay between posts to prevent rapid-fire API requests
-        await wait(2000);
+    const eventCheck = await withRetry(() => isEvent(imageBuffer, post.caption, post.timestamp));
+    if (!eventCheck) {
+        await db.execute({ sql: 'INSERT OR IGNORE INTO IGNORED_POST (post_id) VALUES (?)', args: [postId] });
+        return 'nonEvent';
     }
 
-    console.log(`\n=== ✅ Pipeline Complete! ===`);
+    const eventData = await withRetry(() => analyzeFlyer(imageBuffer, post.caption, post.timestamp));
+    eventData.date = normalizeEventDate(post.timestamp, eventData.date);
+    console.log(`   Analyzed: ${eventData.eventName} | ${eventData.date} | ${eventData.time}`);
+    if (!isEventActive(eventData)) return 'expiredOrUnknown';
+
+    const hostUsernames = buildHosts(post.ownerUsername, post.ownerFullName, post.coauthorProducers).map((host) => host.username);
+    const { sameAccount, crossAccount } = await findCandidates({ incoming: eventData, hostUsernames, normalizedDate: eventData.date });
+    const candidates = [...sameAccount, ...crossAccount];
+    let dedup = { isDuplicate: false };
+    if (candidates.length) {
+        dedup = await withRetry(() => findDuplicateAndMerge({
+            incoming: { ...eventData, description: post.caption, hosts: hostUsernames, post_timestamp: post.timestamp },
+            candidates,
+        }));
+    }
+    const matched = candidates.find((candidate) => candidate.event_id === dedup.matchedEventId);
+    const threshold = matched?.path === 'cross' ? CROSS_ACCOUNT_CONFIRM_MIN : SAME_ACCOUNT_CONFIRM_MIN;
+    const shouldMerge = dedup.isDuplicate && matched && dedup.confidence >= threshold;
+    // Rate-limit and dedup calls can take time. Recheck before storing the event.
+    if (!isEventActive(eventData)) return 'expiredOrUnknown';
+
+    let permanentImageUrl = null;
+    if (!shouldMerge || !matched.post_timestamp || post.timestamp > matched.post_timestamp) {
+        const blob = await put(`event-flyers/${postId}`, imageBuffer, {
+            access: 'public', contentType: mimeType, allowOverwrite: true,
+            token: process.env.BLOB_READ_WRITE_TOKEN,
+        });
+        permanentImageUrl = blob.url;
+    }
+    const metadata = {
+        postId,
+        ownerUsername: post.ownerUsername,
+        ownerFullName: post.ownerFullName,
+        coauthorProducers: post.coauthorProducers,
+        displayUrl: permanentImageUrl,
+        caption: post.caption,
+        postUrl: post.url,
+        postTimestamp: post.timestamp,
+    };
+    if (shouldMerge) {
+        console.log(`   Merging into ${matched.event_id} (confidence ${dedup.confidence})`);
+        const merged = { ...dedup.merged };
+        // The model must not invent a date or time during deduplication.
+        const newer = !matched.post_timestamp || post.timestamp > matched.post_timestamp;
+        const fallback = { date: matched.event_date, time: matched.event_time };
+        if (newer) {
+            fallback.date = eventData.date;
+            fallback.time = eventData.time;
+        }
+        if (![matched.event_date, eventData.date].includes(merged.date)) merged.date = fallback.date;
+        if (![matched.event_time, eventData.time].includes(merged.time)) merged.time = fallback.time;
+        if (!isEventActive(merged)) Object.assign(merged, fallback);
+        if (!isEventActive(merged)) throw new Error('Duplicate merge produced an expired or unknown schedule');
+        await applyMerge({ db, survivorEventId: matched.event_id, merged, contributingPost: metadata });
+        return 'merged';
+    }
+    await insertEventToDatabase(eventData, postId, metadata);
+    return 'inserted';
 }
 
-runPipeline().catch((err) => {
-    // Fatal (pre-loop) failure — e.g. all Apify keys exhausted or DB unreachable.
-    // Exit non-zero so the daily GitHub Actions run shows red instead of a silent green.
-    console.error(err);
+async function runPipeline() {
+    const lookbackDays = Number(process.env.SCRAPE_LOOKBACK_DAYS || 180);
+    if (!Number.isFinite(lookbackDays) || lookbackDays <= 0) throw new Error('Invalid scrape lookback');
+    const cutoff = Date.now() - lookbackDays * 86400000;
+    const scraped = await scrapeLatestPost();
+    const posts = scraped.filter((post) => post.id && post.id !== 'undefined' && Date.parse(post.timestamp) >= cutoff)
+        .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+    const checkpointFile = process.env.SCRAPE_CHECKPOINT;
+    const completed = new Set(checkpointFile && existsSync(checkpointFile)
+        ? readFileSync(checkpointFile, 'utf8').split(/\r?\n/).filter(Boolean)
+        : []);
+    const seen = new Set();
+    const counts = { inserted: 0, merged: 0, nonEvent: 0, expiredOrUnknown: 0, existing: 0, failures: 0 };
+    console.log(`Processing ${posts.length} posts from the last ${lookbackDays} days.`);
+    for (const post of posts) {
+        const postId = String(post.id);
+        if (completed.has(postId) || seen.has(postId)) continue;
+        seen.add(postId);
+        try {
+            console.log(`Processing post ${postId}`);
+            const result = await processPost(post);
+            counts[result]++;
+            console.log(`   Result: ${result}`);
+            if (checkpointFile) appendFileSync(checkpointFile, `${postId}\n`);
+        } catch (error) {
+            counts.failures++;
+            console.error(`   Post ${postId} failed:`, error.message);
+        }
+    }
+    console.log(JSON.stringify(counts));
+    if (counts.failures) process.exitCode = 1;
+}
+
+runPipeline().catch((error) => {
+    console.error('Pipeline failed:', error.message);
     process.exitCode = 1;
 });

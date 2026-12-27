@@ -2,70 +2,55 @@ import { ApifyClient } from 'apify-client';
 import 'dotenv/config';
 import { readFileSync } from 'node:fs';
 
-// 1. Collect every APIFY_API_TOKEN_<n> from the env, in numeric order, so adding/removing
-// a key is just an env change (no code edit). Same rotation behavior as before.
 const apifyKeys = Object.keys(process.env)
-    .filter((k) => /^APIFY_API_TOKEN_\d+$/.test(k))
+    .filter((key) => /^APIFY_API_TOKEN_\d+$/.test(key))
     .sort((a, b) => Number(a.match(/\d+$/)[0]) - Number(b.match(/\d+$/)[0]))
-    .map((k) => process.env[k])
+    .map((key) => process.env[key])
     .filter(Boolean);
 
-// We'll initialize the client and handle the runNumber logic dynamically inside scrapeLatestPost
-// so we can loop over the keys if one of them fails.
-
-// Load Instagram account list from config (deduped)
-const { accounts } = JSON.parse(
-    readFileSync(new URL('../../../config/accounts.json', import.meta.url), 'utf8')
-);
-
-// Prepare Actor input
-const input = {
-    "dataDetailLevel": "basicData",
-    "resultsLimit": 1,
-    "skipPinnedPosts": true,
-    "username": [...new Set(accounts)]
-};
+const { accounts } = JSON.parse(readFileSync(new URL('../../../config/accounts.json', import.meta.url), 'utf8'));
 
 export async function scrapeLatestPost() {
-    const actorId = process.env.APIFY_ACTOR_ID || "nH2AHrwxeTRJoN5hX";
-    
-    // Grab the GitHub run number, defaults to 0
-    const runNumber = parseInt(process.env.RUN_NUMBER || "0", 10);
-    const startIndex = runNumber % apifyKeys.length;
+    const resultsLimit = Number(process.env.SCRAPE_POST_LIMIT || 5);
+    if (!Number.isInteger(resultsLimit) || resultsLimit < 1 || resultsLimit > 50) throw new Error('Invalid scrape limit');
+    if (apifyKeys.length === 0) throw new Error('No Apify keys configured');
+    const input = {
+        dataDetailLevel: 'basicData',
+        resultsLimit,
+        skipPinnedPosts: false,
+        username: [...new Set(accounts.map((url) => url.replace(/\/feed\/?$|\/$/i, '').toLowerCase()))],
+    };
+    const actorId = process.env.APIFY_ACTOR_ID || 'nH2AHrwxeTRJoN5hX';
+    const runNumber = Number(process.env.RUN_NUMBER || 0);
+    const startIndex = Number.isSafeInteger(runNumber) && runNumber >= 0 ? runNumber % apifyKeys.length : 0;
+    const resumeId = process.env.APIFY_RESUME_RUN_ID;
 
     for (let i = 0; i < apifyKeys.length; i++) {
         const currentIndex = (startIndex + i) % apifyKeys.length;
-        const selectedToken = apifyKeys[currentIndex];
-        
-        console.log(`🔄 Attempt ${i + 1}/${apifyKeys.length}: Using Apify Key #${currentIndex + 1} for this run...`);
-        
-        const client = new ApifyClient({
-            token: selectedToken
-        });
-
+        const client = new ApifyClient({ token: apifyKeys[currentIndex] });
+        console.log(`Apify key #${currentIndex + 1} (attempt ${i + 1}/${apifyKeys.length})`);
         try {
-            // Run the Actor and wait for it to finish
-            const run = await client.actor(actorId).call(input);
-
-            // Fetch Actor results from the run's dataset
-            const { items } = await client.dataset(run.defaultDatasetId).listItems();
-
-            console.log(`🕷️  Scraper found ${items.length} post(s)`);
+            const run = resumeId ? await client.run(resumeId).get() : await client.actor(actorId).call(input);
+            if (!run && resumeId) continue;
+            if (!run || run.status !== 'SUCCEEDED') throw new Error(`Apify run failed (${run?.status || 'not found'})`);
+            console.log(`Apify run ID: ${run.id}`);
+            const dataset = client.dataset(run.defaultDatasetId);
+            const items = [];
+            let page;
+            do {
+                page = await dataset.listItems({ offset: items.length, limit: 1000 });
+                items.push(...page.items);
+            } while (page.items.length && items.length < page.total);
+            if (!items.some((item) => item.id && Number.isFinite(Date.parse(item.timestamp)))) throw new Error('Apify returned no valid Instagram posts');
+            console.log(`Scraper found ${items.length} post(s)`);
             return items;
-
         } catch (error) {
-            // If the key has exceeded its monthly limit
-            if (error.statusCode === 403 && error.type === 'platform-feature-disabled') {
-                console.warn(`⚠️ Apify Key #${currentIndex + 1} has exceeded its monthly limit. Rotating to next key...`);
-                continue; // Move to the next key in the loop
+            if ([401, 403, 429].includes(error.statusCode) || (resumeId && error.statusCode === 404)) {
+                console.warn(`Apify key #${currentIndex + 1} unavailable. Rotating to next key.`);
+                continue;
             }
-            
-            // If it's some other error, throw it immediately
-            console.error(`❌ Unexpected Apify Error with Key #${currentIndex + 1}:`, error.message);
             throw error;
         }
     }
-
-    // If we've exhausted all keys
-    throw new Error("❌ Fatal: All available Apify keys have exhausted their monthly limits or failed.");
+    throw new Error('All Apify keys unavailable');
 }

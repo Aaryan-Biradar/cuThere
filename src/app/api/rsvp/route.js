@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import db from '@/lib/server/db';
-import { countRsvps } from '@/lib/server/events';
+import { countRsvps, EVENT_VISIBLE } from '@/lib/server/events';
+
+import { isEventActive } from '@/lib/client/eventSchedule';
 
 // POST /api/rsvp
 export async function POST(request) {
@@ -13,11 +15,11 @@ export async function POST(request) {
 
     // Step 1: Ensure the event exists
     const eventResult = await db.execute({
-      sql: `SELECT event_id FROM EVENT WHERE event_id = ?`,
+      sql: `SELECT e.event_id, e.event_date, e.event_time FROM EVENT e WHERE e.event_id = ? AND ${EVENT_VISIBLE}`,
       args: [event_id]
     });
     const eventRaw = eventResult.rows[0];
-    if (!eventRaw) {
+    if (!eventRaw || !isEventActive(eventRaw)) {
       return NextResponse.json({ error: 'Event not found' }, { status: 404 });
     }
 

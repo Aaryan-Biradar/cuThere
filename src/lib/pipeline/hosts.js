@@ -21,7 +21,7 @@ export function buildHosts(ownerUsername, ownerFullName, coauthorProducers) {
 /** Idempotent ORGANIZATION + HOSTS link statements for one event, usable in a db.batch. */
 export function hostLinkStatements(eventId, hosts) {
     return hosts.flatMap((host) => [
-        { sql: `INSERT OR IGNORE INTO ORGANIZATION (org_id, org_name) VALUES (?, ?)`, args: [host.username, host.displayName] },
+        { sql: `INSERT OR IGNORE INTO ORGANIZATION (org_id, org_name) SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM ORGANIZATION WHERE org_name = ? AND org_id <> ?) THEN ? ELSE ? END`, args: [host.username, host.displayName, host.username, `${host.displayName} (@${host.username})`, host.displayName] },
         { sql: `INSERT OR IGNORE INTO HOSTS (event_id, org_id) VALUES (?, ?)`, args: [eventId, host.username] },
     ]);
 }

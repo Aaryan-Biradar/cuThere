@@ -9,48 +9,28 @@ import { buildHosts, hostLinkStatements, resolveCategoryIds } from './hosts.js';
  * @returns {string} - A fully qualified date string (e.g., "2027-01-15")
  */
 export function normalizeEventDate(postTimestamp, eventDateString) {
-    // 1. Parse the Apify Post Date
-    const postDate = new Date(postTimestamp);
-
-    // Guard against a missing/garbled timestamp (would otherwise yield "NaN-MM-DD"):
-    // fall back to the raw string, same as the unparseable-event-date branch below.
-    if (!postTimestamp || isNaN(postDate)) {
-        console.warn(`⚠️ Missing or invalid post timestamp: ${postTimestamp}`);
-        return eventDateString;
-    }
-
-    const postYear = postDate.getFullYear();
-    const postMonth = postDate.getMonth(); // 0-indexed (0 = Jan, 11 = Dec)
-
-    // 2. Parse the Gemini Event Date
-    // We append a dummy year just so JavaScript's Date engine can parse the month word
-    const parsedEventDate = new Date(`${eventDateString}, 2000`);
-
-    // Check if JS failed to parse the weird string Gemini gave us
-    if (isNaN(parsedEventDate)) {
-        console.warn(`⚠️ Could not parse event date string: ${eventDateString}`);
-        return eventDateString; // Return the raw string as a fallback
-    }
-
-    const eventMonth = parsedEventDate.getMonth();
-    const eventDay = parsedEventDate.getDate();
-
-    // 3. Apply the Golden Rule
-    let finalYear = postYear;
-    if (eventMonth < postMonth) {
-        // The event month is earlier in the calendar than the post month.
-        // It must be for next year!
-        finalYear = postYear + 1;
-    }
-
-    // 4. Format it nicely for the Database (YYYY-MM-DD)
-    // We add 1 to the month because JS months are 0-indexed, and pad it with a zero if needed
-    const formattedMonth = String(eventMonth + 1).padStart(2, '0');
-    const formattedDay = String(eventDay).padStart(2, '0');
-
-    return `${finalYear}-${formattedMonth}-${formattedDay}`;
+    const post = new Date(postTimestamp);
+    if (!postTimestamp || !Number.isFinite(post.getTime()) || typeof eventDateString !== 'string') return 'Date TBA';
+    const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit' }).format(post);
+    const year = Number(p.slice(0,4));
+    const segments = eventDateString.trim().split(/\s+(?:-|–|—|to)\s+/i);
+    const normalized = segments.map(segment => {
+                if (/^\d{4}-\d{2}-\d{2}$/.test(segment)) {
+            const explicitDate = new Date(`${segment}T00:00:00Z`);
+            return Number.isFinite(explicitDate.getTime()) && explicitDate.toISOString().slice(0, 10) === segment ? segment : null;
+        }
+        const cleaned = segment.replace(/\b(\d+)(st|nd|rd|th)\b/gi, '$1');
+        if (!/^[a-z]+\s+\d{1,2}$/i.test(cleaned)) return null;
+        const date = new Date(cleaned + ', ' + year + ' UTC');
+        if (!Number.isFinite(date.getTime()) || date.getUTCDate() !== Number(cleaned.match(/\d+/)[0])) return null;
+        if (date.toISOString().slice(0, 10) < p && Number(p.slice(5, 7)) >= 11 && date.getUTCMonth() <= 2) {
+            date.setUTCFullYear(year + 1);
+            if (date.getUTCDate() !== Number(cleaned.match(/\d+/)[0])) return null;
+        }
+        return date.toISOString().slice(0,10);
+    });
+    return normalized.every(Boolean) && segments.length <= 2 && (segments.length === 1 || normalized[0] <= normalized[1]) ? normalized.join(' - ') : DATE_TBA;
 }
-
 // Inserts an event from AI-extracted data, the Instagram post ID, and scraper metadata.
 export async function insertEventToDatabase(eventData, postId, { ownerUsername, ownerFullName, coauthorProducers, displayUrl, caption, postUrl, postTimestamp }) {
 
@@ -83,7 +63,7 @@ export async function insertEventToDatabase(eventData, postId, { ownerUsername, 
                 args: [
                     newEventId,
                     eventData.eventName || UNTITLED_EVENT,
-                    caption,
+                    caption ?? null,
                     eventData.date || DATE_TBA,
                     eventData.time || TIME_TBA,
                     eventData.location || LOCATION_TBA,
