@@ -40,7 +40,7 @@ export async function isEvent(imageBuffer, caption, postTimestamp) {
     const response = await ai.models.generateContent({
         model: MODEL,
         contents: [
-            `Instructions: Look at this image and caption. Is this advertising a specific upcoming or scheduled event? A date alone is enough if it clearly advertises an event. Reject recaps, cancellations, unrelated announcements, and registration deadlines without a scheduled event date. Respond with ONLY "yes" or "no", nothing else.`,
+            `Instructions: Look at this image and caption. Is this advertising a specific upcoming or scheduled event? A date alone is enough if it clearly advertises an event. Reject recaps, cancellations, unrelated announcements, and registration deadlines without a scheduled event date. A recap that also explicitly advertises a separate upcoming event qualifies; extract that upcoming event. Respond with ONLY "yes" or "no", nothing else.`,
             `Post published: ${postTimestamp}. Caption: ${caption}`,
             { inlineData: { data: base64Image, mimeType: "image/jpeg" } }
         ]
@@ -71,13 +71,13 @@ export async function analyzeFlyer(imageBuffer, caption, postTimestamp) {
         Do not invent new tags. If none apply, return an empty array [].
 
         CRITICAL RULE FOR DATES:
-        Use YYYY-MM-DD if the flyer specifies a year; otherwise use the month and day. For date ranges provide both complete dates separated by " - ". Preserve explicit years. Never invent a date or year. Use Date TBA for unknown dates, non-event posts, or recurring events without a specific occurrence. Do not substitute the registration deadline for the event date.
+        Use YYYY-MM-DD if the flyer specifies a year; otherwise use the month and day. For date ranges provide both complete dates separated by " - ". Preserve explicit years. Never invent a date or year. Use Date TBA for unknown dates, non-event posts, or recurring events without a specific occurrence. Do not substitute the registration deadline for the event date. Resolve explicit relative dates such as tomorrow against the post publication date in America/Toronto. Use the advertised upcoming occurrence when a post also discusses a past event.
 
         CRITICAL RULE FOR TIMES:
         Use a time range such as "11:00AM - 2:00PM" when both endpoints are available, a single time such as "1:00PM" for a start only, "All day" only if explicitly all-day, or "Time TBA" if not specified. Do not invent an end time.
 
         CRITICAL RULE FOR LOCATIONS:
-        The "location" should be the full name of the building. Use the following key to map Carleton building codes to their full names:
+        The "location" should identify the actual event venue, excluding locations used only for ticket sales or registration. Use the full name of the building. Use the following key to map Carleton building codes to their full names:
 ${buildingMapLines}
 
         For example, if you see "ME 3380", your location should be "Mackenzie Building 3380".

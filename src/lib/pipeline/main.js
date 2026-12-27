@@ -19,7 +19,15 @@ async function processPost(post) {
     if (existing.rows.length) return 'existing';
 
     if (!post.displayUrl) throw new Error('Missing flyer URL');
-    const imageResponse = await fetch(post.displayUrl, { signal: AbortSignal.timeout(30000) });
+    let imageResponse;
+    try {
+        imageResponse = await fetch(post.displayUrl, { signal: AbortSignal.timeout(30000) });
+    } catch (error) {
+        const fallbackUrl = new URL(post.displayUrl);
+        if (!/^instagram\.[a-z0-9-]+\.fna\.fbcdn\.net$/i.test(fallbackUrl.hostname)) throw error;
+        fallbackUrl.hostname = 'scontent.cdninstagram.com';
+        imageResponse = await fetch(fallbackUrl, { signal: AbortSignal.timeout(30000) });
+    }
     if (!imageResponse.ok) throw new Error(`Flyer fetch failed (${imageResponse.status})`);
     const mimeType = imageResponse.headers.get('content-type') || '';
     if (!mimeType.startsWith('image/')) throw new Error('Flyer response is not an image');

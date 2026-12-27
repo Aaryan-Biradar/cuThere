@@ -19,13 +19,19 @@ export function normalizeEventDate(postTimestamp, eventDateString) {
             const explicitDate = new Date(`${segment}T00:00:00Z`);
             return Number.isFinite(explicitDate.getTime()) && explicitDate.toISOString().slice(0, 10) === segment ? segment : null;
         }
-        const cleaned = segment.replace(/\b(\d+)(st|nd|rd|th)\b/gi, '$1');
-        if (!/^[a-z]+\s+\d{1,2}$/i.test(cleaned)) return null;
-        const date = new Date(cleaned + ', ' + year + ' UTC');
-        if (!Number.isFinite(date.getTime()) || date.getUTCDate() !== Number(cleaned.match(/\d+/)[0])) return null;
+        const cleaned = segment.replace(/\b(\d+)(st|nd|rd|th)\b/gi, '$1').replace(/^([a-z]+)\.\s+/i, '$1 ');
+        const numeric = /^(\d{1,2})[-/](\d{1,2})$/.exec(cleaned);
+        const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        const named = /^([a-z]+)\s+(\d{1,2})$/i.exec(cleaned);
+        if (!numeric && !named) return null;
+        const month = numeric ? Number(numeric[1]) : monthNames.indexOf(named[1].slice(0, 3).toLowerCase()) + 1;
+        const day = Number((numeric || named)[2]);
+        if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+        const date = new Date(Date.UTC(year, month - 1, day));
+        if (!Number.isFinite(date.getTime()) || date.getUTCDate() !== day) return null;
         if (date.toISOString().slice(0, 10) < p && Number(p.slice(5, 7)) >= 11 && date.getUTCMonth() <= 2) {
             date.setUTCFullYear(year + 1);
-            if (date.getUTCDate() !== Number(cleaned.match(/\d+/)[0])) return null;
+            if (date.getUTCDate() !== day) return null;
         }
         return date.toISOString().slice(0,10);
     });

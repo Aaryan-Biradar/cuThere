@@ -24,3 +24,15 @@ test('normalized past events are excluded and year-crossing future events are re
     assert.equal(isEventActive({ date: normalizeEventDate(december, 'January 15'), time: '3PM - 5PM' }, now), true);
     assert.equal(isEventActive({ date: normalizeEventDate(december, 'April 5'), time: '3PM - 5PM' }, now), false);
 });
+
+test('normalizes abbreviated month names with periods', () => {
+    assert.equal(normalizeEventDate(december, 'Jan. 15'), '2027-01-15');
+    assert.equal(normalizeEventDate(december, 'Dec. 31 - Jan. 2'), '2026-12-31 - 2027-01-02');
+});
+
+test('normalizes numeric month-day without accepting invalid dates', () => {
+    assert.equal(normalizeEventDate(december, '01-15'), '2027-01-15');
+    assert.equal(normalizeEventDate(december, '12/07'), '2026-12-07');
+    assert.equal(normalizeEventDate(december, '13-01'), 'Date TBA');
+    assert.equal(normalizeEventDate(december, '02-30'), 'Date TBA');
+});
