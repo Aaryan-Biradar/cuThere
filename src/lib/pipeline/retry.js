@@ -9,7 +9,7 @@ let nextRequestAt = 0;
 // Default: retry only the transient overload/rate signals.
 export const isDailyQuotaExceeded = (error) => /GenerateRequestsPerDay|requests per day limit exceeded/i.test(error?.message || '');
 
-const defaultIsRetryable = (e) => /503|429|UNAVAILABLE/.test(e?.message || '');
+const defaultIsRetryable = (e) => /503|504|429|UNAVAILABLE|DEADLINE_EXCEEDED/.test(e?.message || '');
 
 /**
  * Run `op`, retrying on retryable errors with exponential backoff.
