@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import db from '../server/db.js';
 
 // Initialize the AI with your API key
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: 60000 } });
 
 // Gemini model name — overridable via env so we don't have to edit code to bump it.
 const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
@@ -62,7 +62,7 @@ export async function analyzeFlyer(imageBuffer, caption, postTimestamp) {
 
     // 1. We tell the AI exactly what we want in the prompt
     const prompt = `
-        Look at this event flyer and the provided caption. Extract the event details and return ONLY a valid JSON object.
+        Look at this event flyer and the provided caption. Extract ALL distinct specific events and return ONLY a valid JSON array of event objects, even when there is only one.
 
         CRITICAL RULE FOR TAGS:
         For the "tags" array, you MUST ONLY select applicable tags from this exact list:
@@ -83,14 +83,14 @@ ${buildingMapLines}
         For example, if you see "ME 3380", your location should be "Mackenzie Building 3380".
 
         Expected JSON format:
-        {
+        [{
             "eventName": "...",
             "description": "...",
             "date": "...",
             "time": "...",
             "location": "...",
             "tags": ["Tech & Software", "Free Food"]
-        }
+        }]
     `;
 
     // 2. Convert the pre-fetched buffer to base64 for Gemini
@@ -110,10 +110,11 @@ ${buildingMapLines}
     console.log("🤖 Gemini raw response:", response.text);
 
     const parsed = parseGeminiJson(response.text);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.eventName !== 'string' || typeof parsed.date !== 'string') {
+    const events = Array.isArray(parsed) ? parsed : [parsed];
+    if (!events.length || events.some(event => !event || typeof event !== 'object' || Array.isArray(event) || typeof event.eventName !== 'string' || typeof event.date !== 'string')) {
         throw new Error('Invalid event extraction');
     }
-    return parsed;
+    return events;
 }
 
 

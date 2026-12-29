@@ -9,6 +9,10 @@ on:
     - cron: '0 2 * * *'
   workflow_dispatch: # This adds a "Run workflow" button in GitHub so you can test it manually
 
+concurrency:
+  group: event-scraper-production
+  cancel-in-progress: false
+
 jobs:
   run-scraper:
     runs-on: ubuntu-latest
