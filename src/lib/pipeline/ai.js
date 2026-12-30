@@ -34,7 +34,7 @@ async function getMasterTags() {
 
 // Quick filter: asks Gemini if a post is actually an event or not
 // Now accepts a raw ArrayBuffer instead of fetching from a URL
-export async function isEvent(imageBuffer, caption, postTimestamp) {
+export async function isEvent(imageBuffer, caption, postTimestamp, mimeType = 'image/jpeg') {
     const base64Image = Buffer.from(imageBuffer).toString("base64");
 
     const response = await ai.models.generateContent({
@@ -42,7 +42,7 @@ export async function isEvent(imageBuffer, caption, postTimestamp) {
         contents: [
             `Instructions: Look at this image and caption. Is this advertising a specific upcoming or scheduled event? A date alone is enough if it clearly advertises an event. Reject recaps, cancellations, unrelated announcements, and registration deadlines without a scheduled event date. A recap that also explicitly advertises a separate upcoming event qualifies; extract that upcoming event. Respond with ONLY "yes" or "no", nothing else.`,
             `Post published: ${postTimestamp}. Caption: ${caption}`,
-            { inlineData: { data: base64Image, mimeType: "image/jpeg" } }
+            { inlineData: { data: base64Image, mimeType } }
         ]
     });
 
@@ -57,7 +57,7 @@ function parseGeminiJson(text) {
 }
 
 // Now accepts a raw ArrayBuffer instead of fetching from a URL
-export async function analyzeFlyer(imageBuffer, caption, postTimestamp) {
+export async function analyzeFlyer(imageBuffer, caption, postTimestamp, mimeType = 'image/jpeg') {
     const masterTags = await getMasterTags();
 
     // 1. We tell the AI exactly what we want in the prompt
@@ -102,7 +102,7 @@ ${buildingMapLines}
         contents: [
             `Instructions: ${prompt}`,
             `Post published: ${postTimestamp}. Event Caption: ${caption}`,
-            { inlineData: { data: base64Image, mimeType: "image/jpeg" } }
+            { inlineData: { data: base64Image, mimeType } }
         ]
     });
 

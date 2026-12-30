@@ -48,18 +48,18 @@ export async function processPost(post, snapshotStore, {
             imageResponse = await fetchImage(fallbackUrl, { signal: AbortSignal.timeout(30000) });
         }
         if (!imageResponse.ok) throw new Error(`Flyer fetch failed (${imageResponse.status})`);
-        mimeType = imageResponse.headers.get('content-type') || '';
+        mimeType = (imageResponse.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
         if (!mimeType.startsWith('image/')) throw new Error('Flyer response is not an image');
         imageBuffer = await imageResponse.arrayBuffer();
         if (!imageBuffer.byteLength) throw new Error('Empty flyer image');
 
-        const eventCheck = await retry(() => classify(imageBuffer, post.caption, post.timestamp));
+        const eventCheck = await retry(() => classify(imageBuffer, post.caption, post.timestamp, mimeType));
         if (!eventCheck) {
             await database.execute({ sql: 'INSERT OR IGNORE INTO IGNORED_POST (post_id) VALUES (?)', args: [postId] });
             return 'nonEvent';
         }
 
-        const rawEvents = await retry(() => extract(imageBuffer, post.caption, post.timestamp));
+        const rawEvents = await retry(() => extract(imageBuffer, post.caption, post.timestamp, mimeType));
         events = (Array.isArray(rawEvents) ? rawEvents : [rawEvents]).flatMap(expandExplicitDates).map((eventData) => {
             eventData.date = normalizeEventDate(post.timestamp, eventData.date);
             return eventData;
@@ -109,7 +109,7 @@ export async function processPost(post, snapshotStore, {
                 imageResponse = await fetchImage(fallbackUrl, { signal: AbortSignal.timeout(30000) });
             }
             if (!imageResponse.ok) throw new Error(`Flyer fetch failed (${imageResponse.status})`);
-            mimeType = imageResponse.headers.get('content-type') || '';
+            mimeType = (imageResponse.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
             if (!mimeType.startsWith('image/')) throw new Error('Flyer response is not an image');
             imageBuffer = await imageResponse.arrayBuffer();
             if (!imageBuffer.byteLength) throw new Error('Empty flyer image');

@@ -14,9 +14,9 @@ test('stores each explicit listed date as a separate event', async () => {
         const written = [];
         const options = {
             database,
-            fetchImage: async () => new Response(new Uint8Array([1]), {headers:{'content-type':'image/jpeg'}}),
-            classify: async () => true,
-            extract: async () => [{eventName:'Club', date:'January 5, 12, 2099', time:'All day'}],
+            fetchImage: async () => new Response(new Uint8Array([1]), {headers:{'content-type':'image/png; charset=binary'}}),
+            classify: async (_image, _caption, _timestamp, type) => { assert.equal(type, 'image/png'); return true; },
+            extract: async (_image, _caption, _timestamp, type) => { assert.equal(type, 'image/png'); return [{eventName:'Club', date:'January 5, 12, 2099', time:'All day'}]; },
             candidatesFor: async () => ({sameAccount:[], crossAccount:[]}),
             upload: async () => ({url:'https://example.test/flyer'}),
             retry: async fn => fn(),
