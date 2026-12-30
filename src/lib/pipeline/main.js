@@ -7,6 +7,7 @@ import { isEvent, analyzeFlyer, findDuplicateAndMerge } from './ai.js';
 import { insertEventToDatabase, normalizeEventDate, expandExplicitDates } from './eventInsert.js';
 import { findCandidates, SAME_ACCOUNT_CONFIRM_MIN, CROSS_ACCOUNT_CONFIRM_MIN } from './dedup.js';
 import { applyMerge } from './eventMerge.js';
+import { mergeSchedule } from './mergeSchedule.js';
 import { withRetry, isDailyQuotaExceeded } from './retry.js';
 import { buildHosts } from './hosts.js';
 import { isEventActive } from '../client/eventSchedule.js';
@@ -168,14 +169,10 @@ export async function processPost(post, snapshotStore, {
             console.log(`   Merging into ${matched.event_id} (confidence ${dedup.confidence})`);
             const merged = { ...dedup.merged };
             const newer = !matched.post_timestamp || post.timestamp > matched.post_timestamp;
-            const fallback = { date: matched.event_date, time: matched.event_time };
-            if (newer) {
-                fallback.date = eventData.date;
-                fallback.time = eventData.time;
-            }
-            if (![matched.event_date, eventData.date].includes(merged.date)) merged.date = fallback.date;
-            if (![matched.event_time, eventData.time].includes(merged.time)) merged.time = fallback.time;
-            if (!isEventActive(merged)) Object.assign(merged, fallback);
+            Object.assign(merged, mergeSchedule(
+                { date: matched.event_date, time: matched.event_time },
+                { date: eventData.date, time: eventData.time }, newer,
+            ));
             if (!isEventActive(merged)) throw new Error('Duplicate merge produced an expired or unknown schedule');
             await mergeEvent({ db: database, survivorEventId: matched.event_id, merged, contributingPost: metadata });
             mergedCount++;
