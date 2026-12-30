@@ -10,16 +10,24 @@ const apifyKeys = Object.keys(process.env)
 
 const { accounts } = JSON.parse(readFileSync(new URL('../../../config/accounts.json', import.meta.url), 'utf8'));
 
-export async function scrapeLatestPost() {
-    const resultsLimit = Number(process.env.SCRAPE_POST_LIMIT || 5);
-    if (!Number.isInteger(resultsLimit) || resultsLimit < 1 || resultsLimit > 50) throw new Error('Invalid scrape limit');
-    if (apifyKeys.length === 0) throw new Error('No Apify keys configured');
+export function buildScrapeInput(accountUrls, env = process.env) {
+    const resultsLimit = Number(env.SCRAPE_POST_LIMIT || 200);
+    if (!Number.isInteger(resultsLimit) || resultsLimit < 1 || resultsLimit > 500) throw new Error('Invalid scrape limit');
+    const lookbackDays = Number(env.SCRAPE_LOOKBACK_DAYS || 180);
+    if (!Number.isFinite(lookbackDays) || lookbackDays <= 0) throw new Error('Invalid scrape lookback');
     const input = {
         dataDetailLevel: 'basicData',
         resultsLimit,
         skipPinnedPosts: false,
-        username: [...new Set(accounts.map((url) => url.replace(/\/feed\/?$|\/$/i, '').toLowerCase()))],
+        username: [...new Set(accountUrls.map((url) => url.replace(/\/feed\/?$|\/$/i, '').toLowerCase()))],
+        onlyPostsNewerThan: env.SCRAPE_POSTS_NEWER_THAN || `${lookbackDays} days`,
     };
+    return input;
+}
+
+export async function scrapeLatestPost() {
+    const input = buildScrapeInput(accounts);
+    if (apifyKeys.length === 0) throw new Error('No Apify keys configured');
     const actorId = process.env.APIFY_ACTOR_ID || 'nH2AHrwxeTRJoN5hX';
     const runNumber = Number(process.env.RUN_NUMBER || 0);
     const startIndex = Number.isSafeInteger(runNumber) && runNumber >= 0 ? runNumber % apifyKeys.length : 0;
