@@ -1,9 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeEventDate } from './eventInsert.js';
+import { normalizeEventDate, expandExplicitDates } from './eventInsert.js';
 import { isEventActive } from '../client/eventSchedule.js';
 
 const december = '2026-12-20T18:00:00Z';
+
+test('expands explicit nonconsecutive dates and filters ended occurrences', () => {
+    const occurrences = expandExplicitDates({ date: 'Jan 5, 12, 19, 26, 2027', time: '4PM - 7PM' });
+    assert.deepEqual(occurrences.map(event => event.date), ['2027-01-05', '2027-01-12', '2027-01-19', '2027-01-26']);
+    assert.deepEqual(occurrences.filter(event => isEventActive(event, Date.parse('2027-01-14T12:00:00Z'))).map(event => event.date), ['2027-01-19', '2027-01-26']);
+    assert.equal(expandExplicitDates({ date: 'February 30, 2027' })[0].date, 'February 30, 2027');
+    assert.equal(expandExplicitDates({ date: 'Every Friday' })[0].date, 'Every Friday');
+    assert.equal(expandExplicitDates({ date: 'January 5, 2027' })[0].date, '2027-01-05');
+});
 
 test('normalizes an upcoming winter event without rolling spring recaps forward', () => {
     assert.equal(normalizeEventDate(december, 'January 15'), '2027-01-15');

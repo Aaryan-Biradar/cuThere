@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { put } from '@vercel/blob';
 import { scrapeLatestPost } from './scraper.js';
 import { isEvent, analyzeFlyer, findDuplicateAndMerge } from './ai.js';
-import { insertEventToDatabase, normalizeEventDate } from './eventInsert.js';
+import { insertEventToDatabase, normalizeEventDate, expandExplicitDates } from './eventInsert.js';
 import { findCandidates, SAME_ACCOUNT_CONFIRM_MIN, CROSS_ACCOUNT_CONFIRM_MIN } from './dedup.js';
 import { applyMerge } from './eventMerge.js';
 import { withRetry, isDailyQuotaExceeded } from './retry.js';
@@ -60,7 +60,7 @@ export async function processPost(post, snapshotStore, {
         }
 
         const rawEvents = await retry(() => extract(imageBuffer, post.caption, post.timestamp));
-        events = (Array.isArray(rawEvents) ? rawEvents : [rawEvents]).map((eventData) => {
+        events = (Array.isArray(rawEvents) ? rawEvents : [rawEvents]).flatMap(expandExplicitDates).map((eventData) => {
             eventData.date = normalizeEventDate(post.timestamp, eventData.date);
             return eventData;
         });

@@ -2,6 +2,26 @@ import db from '../server/db.js';
 import { UNTITLED_EVENT, DATE_TBA, TIME_TBA, LOCATION_TBA } from './placeholders.js';
 import { buildHosts, hostLinkStatements, resolveCategoryIds } from './hosts.js';
 
+// Expand only explicitly listed dates. Never invent dates for a recurrence.
+export function expandExplicitDates(event) {
+    const value = typeof event?.date === 'string' ? event.date.trim() : '';
+    const match = /^([a-z]+)\.?\s+(\d{1,2}(?:\s*,\s*\d{1,2})*)\s*,\s*(\d{4})$/i.exec(value);
+    if (!match) return [event];
+    const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+    const name = match[1].toLowerCase();
+    const month = months.findIndex(item => item === name || item.slice(0, 3) === name);
+    const year = Number(match[3]);
+    if (month < 0 || year < 1900) return [event];
+    const dates = match[2].split(',').map(value => {
+        const day = Number(value.trim());
+        const date = new Date(Date.UTC(year, month, day));
+        return date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day
+            ? date.toISOString().slice(0, 10) : null;
+    });
+    if (dates.some(date => !date)) return [event];
+    return [...new Set(dates)].map(date => ({ ...event, date }));
+}
+
 /**
  * Calculates the correct year for an event based on the post's timestamp.
  * @param {string} postTimestamp - The ISO string from Apify (e.g., "2026-12-10T13:37:24.000Z")
