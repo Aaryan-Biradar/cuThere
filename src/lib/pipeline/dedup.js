@@ -77,6 +77,17 @@ export function titleSimilarity(a, b) {
     return Math.max(tokenJaccard(a, b), levenshteinRatio(a, b));
 }
 
+// A short follow-up post may name the same event very differently. Same-day,
+// same-host titles with a meaningful shared word should still reach the AI
+// confirmation step; this does not itself mark them as duplicates.
+export function isSameAccountCandidate(title, candidateTitle, incomingDate, candidateDate) {
+    if (titleSimilarity(title, candidateTitle) >= SAME_ACCOUNT_PREFILTER_MIN) return true;
+    if (!ISO_DATE.test(incomingDate || '') || incomingDate !== candidateDate) return false;
+    const generic = new Set(['annual', 'trip', 'night', 'day', 'party', 'meeting', 'session', 'students', 'association', 'society', 'club']);
+    const other = new Set(tokens(candidateTitle));
+    return tokens(title).some((token) => token.length >= 3 && !generic.has(token) && other.has(token));
+}
+
 // A placeholder location ("Location TBA"/"") is a wildcard — contributes 0, so a same-account
 // hype post with no location can still match on title alone, while the cross-account gate
 // (which requires locSim) is correctly NOT satisfied by two placeholders.
@@ -158,7 +169,7 @@ export async function findCandidates({ incoming, hostUsernames, normalizedDate }
 
     result.sameAccount = sameRows
         .map((c) => ({ ...c, score: titleSimilarity(title, c.event_title), path: 'same' }))
-        .filter((c) => c.score >= SAME_ACCOUNT_PREFILTER_MIN)
+        .filter((c) => isSameAccountCandidate(title, c.event_title, normalizedDate, c.event_date))
         .sort((a, b) => b.score - a.score)
         .slice(0, MAX_CANDIDATES_PER_PATH);
 
