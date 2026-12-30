@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildScrapeInput } from './scraper.js';
+import { buildScrapeInput, scrapeRunMayBeIncomplete } from './scraper.js';
+
+test('flags a run that reached its charge limit even when Apify reports success', () => {
+    assert.equal(scrapeRunMayBeIncomplete({ options: { maxTotalChargeUsd: 0.500304 }, usageTotalUsd: 0.4998 }), true);
+    assert.equal(scrapeRunMayBeIncomplete({ options: { maxTotalChargeUsd: 3.76 }, usageTotalUsd: 3.10 }), false);
+    assert.equal(scrapeRunMayBeIncomplete({}, 'Reached max data limit, aborting the run'), true);
+    assert.equal(scrapeRunMayBeIncomplete({}), false);
+});
 
 test('scrape covers a longer history and deduplicates profile URLs', () => {
     const input = buildScrapeInput(['https://instagram.com/club/', 'https://instagram.com/CLUB/feed/'], {});

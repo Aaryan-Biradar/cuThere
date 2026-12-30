@@ -10,6 +10,13 @@ const apifyKeys = Object.keys(process.env)
 
 const { accounts } = JSON.parse(readFileSync(new URL('../../../config/accounts.json', import.meta.url), 'utf8'));
 
+export function scrapeRunMayBeIncomplete(run, log = '') {
+    if (/Reached max data limit, aborting the run/i.test(log)) return true;
+    const limit = Number(run?.options?.maxTotalChargeUsd);
+    const usage = Number(run?.usageTotalUsd);
+    return Number.isFinite(limit) && limit > 0 && Number.isFinite(usage) && usage >= limit * 0.995;
+}
+
 export function buildScrapeInput(accountUrls, env = process.env) {
     const resultsLimit = Number(env.SCRAPE_POST_LIMIT || 200);
     if (!Number.isInteger(resultsLimit) || resultsLimit < 1 || resultsLimit > 500) throw new Error('Invalid scrape limit');
@@ -42,6 +49,9 @@ export async function scrapeLatestPost() {
             if (!run && resumeId) continue;
             if (!run || run.status !== 'SUCCEEDED') throw new Error(`Apify run failed (${run?.status || 'not found'})`);
             console.log(`Apify run ID: ${run.id}`);
+            let log = '';
+            try { log = await client.log(run.id).get(); }
+            catch (error) { console.warn(`Could not inspect Apify run log: ${error.message}`); }
             const dataset = client.dataset(run.defaultDatasetId);
             const items = [];
             let page;
@@ -50,6 +60,8 @@ export async function scrapeLatestPost() {
                 items.push(...page.items);
             } while (page.items.length && items.length < page.total);
             if (!items.some((item) => item.id && Number.isFinite(Date.parse(item.timestamp)))) throw new Error('Apify returned no valid Instagram posts');
+            items.incomplete = scrapeRunMayBeIncomplete(run, log);
+            if (items.incomplete) console.error('Apify run may have reached its spending limit; processing partial results and marking the run unsuccessful.');
             console.log(`Scraper found ${items.length} post(s)`);
             return items;
         } catch (error) {

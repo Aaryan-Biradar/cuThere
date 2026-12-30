@@ -232,7 +232,7 @@ async function runPipeline() {
         }
     }
     console.log(JSON.stringify(counts));
-    if (counts.failures) process.exitCode = 1;
+    if (counts.failures || scraped.incomplete) process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) runPipeline().catch((error) => {
