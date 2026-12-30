@@ -64,11 +64,18 @@ export async function applyMerge({ db = defaultDb, survivorEventId, merged, cont
     if (!current) throw new Error(`applyMerge: survivor event ${survivorEventId} not found`);
 
     const m = merged || {};
-    const title = pickValue(current.event_title, m.eventName);
-    const description = pickValue(current.event_description, m.description);
-    const date = pickDate(current.event_date, m.date);
-    const time = pickValue(current.event_time, m.time);
-    const location = pickValue(current.event_location, m.location);
+    const contributingOlder = isNewer(current.post_timestamp, contributingPost.postTimestamp)
+        && Boolean(contributingPost.postTimestamp);
+    // A model can accidentally favor an older follow-up over the current listing.
+    // Preserve known fields in that case, while still filling actual placeholders.
+    const keepNewer = (existing, proposed) => contributingOlder && isReal(existing)
+        ? existing : pickValue(existing, proposed);
+    const title = keepNewer(current.event_title, m.eventName);
+    const description = keepNewer(current.event_description, m.description);
+    const date = contributingOlder && isReal(current.event_date)
+        ? current.event_date : pickDate(current.event_date, m.date);
+    const time = keepNewer(current.event_time, m.time);
+    const location = keepNewer(current.event_location, m.location);
     if (requireActive && !isEventActive({ date, time })) {
         throw new Error('Duplicate merge would store an expired or unknown schedule');
     }
