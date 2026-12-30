@@ -21,7 +21,7 @@ export function expandExplicitDates(event) {
             const monthIndex = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(month.slice(0, 3).toLowerCase());
             const check = new Date(Date.UTC(2000, monthIndex, day));
             if (day < 1 || check.getUTCMonth() !== monthIndex || check.getUTCDate() !== day) return [event];
-            dates.push(`${month} ${day}`);
+            dates.push(`${month.slice(0, 3).toLowerCase()} ${day}`);
         }
         return [...new Set(dates)].map(date => ({ ...event, date }));
     }

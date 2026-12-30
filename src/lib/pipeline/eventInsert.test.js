@@ -22,6 +22,7 @@ test('expands yearless lists and filters each occurrence after normalization', (
     assert.deepEqual(events.filter(event => isEventActive(event, Date.parse('2026-12-27T12:00:00Z'))).map(event => event.date), ['2027-01-05', '2027-01-12']);
     assert.equal(expandExplicitDates({ date: 'February 30, March 1' })[0].date, 'February 30, March 1');
     assert.equal(expandExplicitDates({ date: 'January 5, 2027' })[0].date, '2027-01-05');
+    assert.equal(expandExplicitDates({ date: 'January 5, Jan 5' }).length, 1);
 });
 
 test('normalizes an upcoming winter event without rolling spring recaps forward', () => {
