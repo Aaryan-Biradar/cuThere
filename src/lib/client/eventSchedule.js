@@ -68,9 +68,14 @@ export function eventSchedule(event) {
   if (!range) return null;
   const { first, last } = range;
 
-  const time = String(event.time ?? event.event_time ?? '').trim();
+  const rawTime = String(event.time ?? event.event_time ?? '').trim();
+  const zone = rawTime.match(/\s+\(?(ET|EST|EDT)\)?$/i)?.[1]?.toUpperCase();
+  const time = zone ? rawTime.replace(/\s+\(?(?:ET|EST|EDT)\)?$/i, '') : rawTime;
+  const instant = zone === 'EST' || zone === 'EDT'
+    ? (date, minutes) => Date.parse(`${date}T00:00:00Z`) + (minutes + (zone === 'EST' ? 300 : 240)) * 60_000
+    : localInstant;
   if (/^all[ -]?day$/i.test(time)) {
-    return { startAt: localInstant(first, 0), endAt: localInstant(last, 1440) };
+    return { startAt: instant(first, 0), endAt: instant(last, 1440) };
   }
   const times = time.split(/\s*(?:-|–|—|\bto\b)\s*/i);
   const hasPeriod = value => /[ap]\.?m\.?$/i.test(value);
@@ -92,8 +97,8 @@ export function eventSchedule(event) {
     }
   }
   // Without an announced end, conservatively expire at the announced start or local midnight.
-  const startAt = localInstant(first, start);
-  const endAt = localInstant(last, end + (first === last && end < start ? 1440 : 0));
+  const startAt = instant(first, start);
+  const endAt = instant(last, end + (first === last && end < start ? 1440 : 0));
   return startAt === null || endAt === null ? null : { startAt, endAt };
 }
 
@@ -107,7 +112,7 @@ export function eventCalendarDetails(event) {
   const range = eventDateRange(event.date ?? event.event_date);
   const schedule = eventSchedule(event);
   if (!range || !schedule) return null;
-  const time = String(event.time ?? event.event_time ?? '').trim();
+  const time = String(event.time ?? event.event_time ?? '').trim().replace(/\s+\(?(?:ET|EST|EDT)\)?$/i, '');
   const times = time.split(/\s*(?:-|–|—|\bto\b)\s*/i);
   const startKnown = timeCandidates(times[0], times.length === 2 && /[ap]\.?m\.?$/i.test(times[1])).length > 0;
   const endKnown = times.length === 2 && timeCandidates(times[1], /[ap]\.?m\.?$/i.test(times[0])).length > 0;

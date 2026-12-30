@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import { isEventActive, eventSchedule, torontoDate, eventCalendarDetails } from './eventSchedule.js';
 import { formatEventDateTime, parseEventDate } from './eventDateUtils.js';
 const event = (date,time) => ({date,time});
+test('recognizes Eastern zone suffixes and honors their offsets', () => {
+ assert.equal(eventSchedule(event('2027-01-10', '8:00PM - 9:00PM EST')).endAt, Date.parse('2027-01-11T02:00:00Z'));
+ assert.equal(eventSchedule(event('2027-07-10', '8:00PM - 9:00PM EDT')).endAt, Date.parse('2027-07-11T01:00:00Z'));
+ assert.equal(eventSchedule(event('2027-07-10', '8:00PM - 9:00PM ET')).endAt, Date.parse('2027-07-11T01:00:00Z'));
+ assert.equal(isEventActive(event('2027-01-10', '8:00PM - 9:00PM EST'), Date.parse('2027-01-11T01:30:00Z')), true);
+ assert.equal(eventCalendarDetails(event('2027-01-10', '8:00PM - 9:00PM EST')).endTime, '21:00');
+});
 test('Toronto end time is exclusive during winter',()=>{
  const e=event('2027-01-10','1PM - 2PM');
  assert.equal(isEventActive(e,Date.parse('2027-01-10T18:59:59Z')),true);
