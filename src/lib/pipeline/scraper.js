@@ -32,6 +32,36 @@ export function buildScrapeInput(accountUrls, env = process.env) {
     return input;
 }
 
+// A capped run can report SUCCEEDED. Keep its results, but try other keys for
+// a complete run; post ownership alone cannot establish profile coverage.
+export async function rotateScrapeKeys(count, startIndex, resumeId, runWithKey) {
+    const partial = new Map();
+    for (let i = 0; i < count; i++) {
+        const index = (startIndex + i) % count;
+        let items;
+        try {
+            items = await runWithKey(index, i);
+        } catch (error) {
+            if ([401, 402, 403, 429].includes(error.statusCode) || (resumeId && error.statusCode === 404)) continue;
+            throw error;
+        }
+        if (!items) continue;
+        for (const item of items) partial.set(item.id == null ? Symbol() : String(item.id), item);
+        if (!items.incomplete || resumeId) {
+            const result = [...partial.values()];
+            result.incomplete = Boolean(items.incomplete);
+            return result;
+        }
+        console.warn(`Apify key #${index + 1} returned partial results; trying the next key.`);
+    }
+    if (partial.size) {
+        const result = [...partial.values()];
+        result.incomplete = true;
+        return result;
+    }
+    throw new Error('All Apify keys unavailable');
+}
+
 export async function scrapeLatestPost() {
     const input = buildScrapeInput(accounts);
     if (apifyKeys.length === 0) throw new Error('No Apify keys configured');
@@ -40,13 +70,12 @@ export async function scrapeLatestPost() {
     const startIndex = Number.isSafeInteger(runNumber) && runNumber >= 0 ? runNumber % apifyKeys.length : 0;
     const resumeId = process.env.APIFY_RESUME_RUN_ID;
 
-    for (let i = 0; i < apifyKeys.length; i++) {
-        const currentIndex = (startIndex + i) % apifyKeys.length;
+    return rotateScrapeKeys(apifyKeys.length, startIndex, resumeId, async (currentIndex, i) => {
         const client = new ApifyClient({ token: apifyKeys[currentIndex] });
         console.log(`Apify key #${currentIndex + 1} (attempt ${i + 1}/${apifyKeys.length})`);
         try {
             const run = resumeId ? await client.run(resumeId).get() : await client.actor(actorId).call(input);
-            if (!run && resumeId) continue;
+            if (!run && resumeId) return null;
             if (!run || run.status !== 'SUCCEEDED') throw new Error(`Apify run failed (${run?.status || 'not found'})`);
             console.log(`Apify run ID: ${run.id}`);
             let log = '';
@@ -65,12 +94,9 @@ export async function scrapeLatestPost() {
             console.log(`Scraper found ${items.length} post(s)`);
             return items;
         } catch (error) {
-            if ([401, 403, 429].includes(error.statusCode) || (resumeId && error.statusCode === 404)) {
+            if ([401, 402, 403, 429].includes(error.statusCode) || (resumeId && error.statusCode === 404))
                 console.warn(`Apify key #${currentIndex + 1} unavailable. Rotating to next key.`);
-                continue;
-            }
             throw error;
         }
-    }
-    throw new Error('All Apify keys unavailable');
+    });
 }
