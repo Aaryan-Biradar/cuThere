@@ -9,12 +9,14 @@
 export const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Normalized (lowercased, trimmed) placeholder strings.
-const PLACEHOLDERS = new Set(['', 'tba', 'date tba', 'time tba', 'location tba', 'untitled event', 'n/a']);
+const PLACEHOLDERS = new Set(['', 'untitled event', 'n/a', 'unknown', 'not specified']);
 
 // True for null/undefined or any known placeholder string.
 export function isPlaceholder(value) {
     if (value == null) return true;
-    return PLACEHOLDERS.has(String(value).trim().toLowerCase());
+    const normalized = String(value).trim().toLowerCase().replace(/\s+/g, ' ');
+    return PLACEHOLDERS.has(normalized)
+        || /^(?:(?:date|time|location) )?(?:tba|tbd|to be announced|to be determined)$/.test(normalized);
 }
 
 // Convenience inverse: a genuine, non-placeholder value.
