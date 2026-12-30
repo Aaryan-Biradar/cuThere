@@ -42,8 +42,9 @@ test('spring-forward skips nonexistent local hours and shifts daylight offsets',
 test('fall-back resolves repeated start and end hours', () => {
   assert.deepEqual(eventSchedule(event('2027-11-07', '1:15AM - 1:45AM')), {
     startAt: Date.parse('2027-11-07T05:15:00Z'),
-    endAt: Date.parse('2027-11-07T06:45:00Z'),
+    endAt: Date.parse('2027-11-07T05:45:00Z'),
   });
+  assert.equal(isEventActive(event('2027-11-07', '1:15AM - 1:45AM'), Date.parse('2027-11-07T06:15:00Z')), false);
 });
 
 test('all-day events end at midnight following their last date', () => {

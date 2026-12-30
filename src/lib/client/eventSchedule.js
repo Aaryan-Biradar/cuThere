@@ -19,7 +19,7 @@ export function torontoTime(instant = Date.now()) {
   return `${parts.hour}:${parts.minute}`;
 }
 
-function localInstant(date, minutes, end = false) {
+function localInstant(date, minutes) {
   const target = Date.parse(`${date}T00:00:00Z`) + minutes * 60_000;
   // Observe offsets before and after a possible DST transition; verify the round trip.
   const offsets = new Set([-24, 0, 24].map(hours => {
@@ -29,7 +29,9 @@ function localInstant(date, minutes, end = false) {
   const matches = [...offsets].map(offset => target - offset)
     .filter(candidate => wallClock(candidate) === target);
   if (!matches.length) return null; // A skipped wall-clock time during spring-forward.
-  return end ? Math.max(...matches) : Math.min(...matches);
+  // A repeated fall-back time has two possible instants. Use the earlier one
+  // so an event whose actual end was the first occurrence is not shown later.
+  return Math.min(...matches);
 }
 
 function validDate(value) {
@@ -68,7 +70,7 @@ export function eventSchedule(event) {
 
   const time = String(event.time ?? event.event_time ?? '').trim();
   if (/^all[ -]?day$/i.test(time)) {
-    return { startAt: localInstant(first, 0), endAt: localInstant(last, 1440, true) };
+    return { startAt: localInstant(first, 0), endAt: localInstant(last, 1440) };
   }
   const times = time.split(/\s*(?:-|–|—|\bto\b)\s*/i);
   const hasPeriod = value => /[ap]\.?m\.?$/i.test(value);
@@ -91,7 +93,7 @@ export function eventSchedule(event) {
   }
   // Without an announced end, conservatively expire at the announced start or local midnight.
   const startAt = localInstant(first, start);
-  const endAt = localInstant(last, end + (first === last && end < start ? 1440 : 0), true);
+  const endAt = localInstant(last, end + (first === last && end < start ? 1440 : 0));
   return startAt === null || endAt === null ? null : { startAt, endAt };
 }
 
