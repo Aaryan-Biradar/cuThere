@@ -1,6 +1,7 @@
 import defaultDb from '../server/db.js';
 import { isReal, ISO_DATE } from './placeholders.js';
 import { buildHosts, hostLinkStatements, resolveCategoryIds } from './hosts.js';
+import { isEventActive } from '../client/eventSchedule.js';
 
 /**
  * Merge a confirmed-duplicate post into a surviving EVENT row.
@@ -51,7 +52,7 @@ function isNewer(a, b) {
  * @param {string|null} [args.absorbedEventId]  existing duplicate row to delete (backfill only)
  * @returns {Promise<{ success: boolean, survivorEventId: string }>}
  */
-export async function applyMerge({ db = defaultDb, survivorEventId, merged, contributingPost = {}, absorbedEventId = null }) {
+export async function applyMerge({ db = defaultDb, survivorEventId, merged, contributingPost = {}, absorbedEventId = null, requireActive = false }) {
     // 1. Read the survivor's current values (the baseline the guardrail protects).
     const res = await db.execute({
         sql: `SELECT event_title, event_description, event_date, event_time, event_location,
@@ -68,6 +69,9 @@ export async function applyMerge({ db = defaultDb, survivorEventId, merged, cont
     const date = pickDate(current.event_date, m.date);
     const time = pickValue(current.event_time, m.time);
     const location = pickValue(current.event_location, m.location);
+    if (requireActive && !isEventActive({ date, time })) {
+        throw new Error('Duplicate merge would store an expired or unknown schedule');
+    }
 
     // Image/links/timestamp: adopt the contributing post's only when it is the newer version
     // and actually has an image; post_timestamp always advances to the newest of the two.

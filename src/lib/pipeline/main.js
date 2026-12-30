@@ -174,7 +174,7 @@ export async function processPost(post, snapshotStore, {
                 { date: eventData.date, time: eventData.time }, newer,
             ));
             if (!isEventActive(merged)) throw new Error('Duplicate merge produced an expired or unknown schedule');
-            await mergeEvent({ db: database, survivorEventId: matched.event_id, merged, contributingPost: metadata });
+            await mergeEvent({ db: database, survivorEventId: matched.event_id, merged, contributingPost: metadata, requireActive: true });
             mergedCount++;
             resultCategory = 'merged';
         } else {
