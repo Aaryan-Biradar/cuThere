@@ -22,7 +22,7 @@ test('stores each explicit listed date as a separate event', async () => {
             retry: async fn => fn(),
             writeEvent: async (event, id) => { written.push([id, event.date]); await database.execute({sql:'INSERT INTO EVENT VALUES (?)',args:[id]}); },
         };
-        const post = {id:'listed',timestamp:'2026-12-01T12:00:00Z',displayUrl:'https://example.test/flyer',ownerUsername:'club',url:'https://example.test/post'};
+        const post = {id:'listed',timestamp:'2098-12-01T12:00:00Z',displayUrl:'https://example.test/flyer',ownerUsername:'club',url:'https://example.test/post'};
         assert.equal(await processPost(post, snapshots, options), 'inserted');
         assert.deepEqual(written, [['listed','2099-01-05'], ['listed:event:1','2099-01-12']]);
         assert.equal(await processPost(post, snapshots, options), 'existing');
@@ -55,7 +55,7 @@ test('resumes a partially written multi-event post without duplicates or expired
                 await database.execute({sql:'INSERT INTO EVENT (event_id) VALUES (?)', args:[id]});
             },
         };
-        const post = {id:'123',timestamp:'2026-12-01T12:00:00Z',displayUrl:'https://example.test/flyer',ownerUsername:'club',url:'https://example.test/post'};
+        const post = {id:'123',timestamp:'2098-12-01T12:00:00Z',displayUrl:'https://example.test/flyer',ownerUsername:'club',url:'https://example.test/post'};
         await assert.rejects(() => processPost(post,snapshots,options), /simulated write failure/);
         assert.equal((await snapshots.load('123')).complete, false);
         await processPost(post,snapshots,options);
@@ -87,9 +87,26 @@ test('a merged sibling does not suppress a second event in the same post', async
             mergeEvent: async ({contributingPost}) => database.execute({sql:'INSERT INTO IGNORED_POST VALUES (?)',args:[contributingPost.postId]}),
             writeEvent: async (_event,id) => database.execute({sql:'INSERT INTO EVENT VALUES (?)',args:[id]}),
         };
-        const post={id:'post',timestamp:'2026-12-01T12:00:00Z',displayUrl:'https://example.test/flyer',ownerUsername:'club',url:'https://example.test/post'};
+        const post={id:'post',timestamp:'2098-12-01T12:00:00Z',displayUrl:'https://example.test/flyer',ownerUsername:'club',url:'https://example.test/post'};
         await processPost(post,snapshots,options);
         assert.deepEqual((await database.execute('SELECT event_id FROM EVENT ORDER BY event_id')).rows.map(r=>r.event_id),['post:event:1','survivor']);
         assert.deepEqual((await database.execute('SELECT post_id FROM IGNORED_POST')).rows.map(r=>r.post_id),['post']);
+    } finally { database.close(); }
+});
+
+test('defers a suspiciously distant extracted date before saving or inserting', async () => {
+    const database = createClient({ url: 'file::memory:' });
+    try {
+        await database.execute('CREATE TABLE EVENT (event_id TEXT PRIMARY KEY)');
+        await database.execute('CREATE TABLE IGNORED_POST (post_id TEXT PRIMARY KEY)');
+        const snapshots = createSnapshotStore(database);
+        await snapshots.initialize();
+        const post = { id: 'old', timestamp: '2026-10-12T17:27:17Z', displayUrl: 'https://example.test/flyer' };
+        await assert.rejects(() => processPost(post, snapshots, {
+            database, fetchImage: async () => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/jpeg' } }),
+            classify: async () => true, extract: async () => [{ eventName: 'Old schedule', date: '2027-10-20' }], retry: async fn => fn(),
+        }), /needs review/);
+        assert.equal(await snapshots.load('old'), null);
+        assert.equal((await database.execute('SELECT event_id FROM EVENT')).rows.length, 0);
     } finally { database.close(); }
 });

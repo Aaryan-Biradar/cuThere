@@ -13,6 +13,14 @@ import { isEventActive } from '../client/eventSchedule.js';
 import { createSnapshotStore } from './extractionSnapshot.js';
 import db from '../server/db.js';
 
+function rejectDistantDates(events, timestamp) {
+    const published = Date.parse(timestamp);
+    if (events.some(event => {
+        const start = /^\d{4}-\d{2}-\d{2}/.exec(event.date)?.[0];
+        return start && Date.parse(`${start}T00:00:00Z`) - published > 300 * 86400000;
+    })) throw new Error('Event date is over 300 days after the post and needs review');
+}
+
 export async function processPost(post, snapshotStore, {
     database = db, fetchImage = fetch, classify = isEvent, extract = analyzeFlyer,
     candidatesFor = findCandidates, detectDuplicate = findDuplicateAndMerge,
@@ -65,6 +73,10 @@ export async function processPost(post, snapshotStore, {
             return eventData;
         });
 
+        // Very distant dates may be an invented year. Defer the whole post for
+        // review instead of persisting a potentially expired event as future.
+        rejectDistantDates(events, post.timestamp);
+
         if (!events.length) throw new Error('No events extracted from flyer');
 
         snapshot = await snapshotStore.saveIfAbsent(postId, events);
@@ -72,6 +84,7 @@ export async function processPost(post, snapshotStore, {
     }
 
     if (!Array.isArray(events) || !events.length) throw new Error('Empty extraction snapshot');
+    rejectDistantDates(events, post.timestamp);
     let resultCategory = 'expiredOrUnknown';
     let insertedCount = 0;
     let mergedCount = 0;
