@@ -89,3 +89,13 @@ test('calendar uses real end time and overnight date, or omits unknown time', ()
     startDate: '2027-01-10', endDate: '2027-01-10', startTime: '14:00', endTime: null,
   });
 });
+
+test('Pacific suffixes preserve the announced instant and calendar conversion', () => {
+  assert.equal(eventSchedule(event('2026-12-31', '7:20PM - 9:40PM PST')).endAt, Date.parse('2027-01-01T05:40:00Z'));
+  assert.equal(eventSchedule(event('2026-07-01', '10:00AM - 11:00AM PDT')).endAt, Date.parse('2026-07-01T18:00:00Z'));
+  assert.equal(eventSchedule(event('2026-07-01', '10:00AM - 11:00AM PST')).endAt, Date.parse('2026-07-01T19:00:00Z'));
+  assert.equal(eventSchedule(event('2026-07-01', '10:00AM - 11:00AM PT')).endAt, Date.parse('2026-07-01T18:00:00Z'));
+  assert.equal(eventSchedule(event('2026-03-08', '2:30AM PT')), null);
+  assert.equal(eventSchedule(event('2026-11-01', '1:30AM PT')).endAt, Date.parse('2026-11-01T08:30:00Z'));
+  assert.equal(eventCalendarDetails(event('2026-12-31', '7:20PM - 9:40PM PST')).startTime, '22:20');
+});

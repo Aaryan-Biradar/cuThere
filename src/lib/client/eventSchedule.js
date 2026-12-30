@@ -4,8 +4,13 @@ const toronto = new Intl.DateTimeFormat('en-CA', {
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
-function wallClock(instant) {
-  const parts = Object.fromEntries(toronto.formatToParts(instant).map(({ type, value }) => [type, Number(value)]));
+const vancouver = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function wallClock(instant, formatter = toronto) {
+  const parts = Object.fromEntries(formatter.formatToParts(instant).map(({ type, value }) => [type, Number(value)]));
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
 }
 
@@ -19,15 +24,15 @@ export function torontoTime(instant = Date.now()) {
   return `${parts.hour}:${parts.minute}`;
 }
 
-function localInstant(date, minutes) {
+function localInstant(date, minutes, formatter = toronto) {
   const target = Date.parse(`${date}T00:00:00Z`) + minutes * 60_000;
   // Observe offsets before and after a possible DST transition; verify the round trip.
   const offsets = new Set([-24, 0, 24].map(hours => {
     const sample = target + hours * 3_600_000;
-    return wallClock(sample) - sample;
+    return wallClock(sample, formatter) - sample;
   }));
   const matches = [...offsets].map(offset => target - offset)
-    .filter(candidate => wallClock(candidate) === target);
+    .filter(candidate => wallClock(candidate, formatter) === target);
   if (!matches.length) return null; // A skipped wall-clock time during spring-forward.
   // A repeated fall-back time has two possible instants. Use the earlier one
   // so an event whose actual end was the first occurrence is not shown later.
@@ -69,11 +74,12 @@ export function eventSchedule(event) {
   const { first, last } = range;
 
   const rawTime = String(event.time ?? event.event_time ?? '').trim();
-  const zone = rawTime.match(/\s+\(?(ET|EST|EDT)\)?$/i)?.[1]?.toUpperCase();
-  const time = zone ? rawTime.replace(/\s+\(?(?:ET|EST|EDT)\)?$/i, '') : rawTime;
-  const instant = zone === 'EST' || zone === 'EDT'
-    ? (date, minutes) => Date.parse(`${date}T00:00:00Z`) + (minutes + (zone === 'EST' ? 300 : 240)) * 60_000
-    : localInstant;
+  const zone = rawTime.match(/\s+\(?(ET|EST|EDT|PT|PST|PDT)\)?$/i)?.[1]?.toUpperCase();
+  const time = zone ? rawTime.replace(/\s+\(?(?:ET|EST|EDT|PT|PST|PDT)\)?$/i, '') : rawTime;
+  const fixedOffsets = { EST: 300, EDT: 240, PST: 480, PDT: 420 };
+  const instant = zone in fixedOffsets
+    ? (date, minutes) => Date.parse(`${date}T00:00:00Z`) + (minutes + fixedOffsets[zone]) * 60_000
+    : zone === 'PT' ? (date, minutes) => localInstant(date, minutes, vancouver) : localInstant;
   if (/^all[ -]?day$/i.test(time)) {
     return { startAt: instant(first, 0), endAt: instant(last, 1440) };
   }
@@ -112,7 +118,7 @@ export function eventCalendarDetails(event) {
   const range = eventDateRange(event.date ?? event.event_date);
   const schedule = eventSchedule(event);
   if (!range || !schedule) return null;
-  const time = String(event.time ?? event.event_time ?? '').trim().replace(/\s+\(?(?:ET|EST|EDT)\)?$/i, '');
+  const time = String(event.time ?? event.event_time ?? '').trim().replace(/\s+\(?(?:ET|EST|EDT|PT|PST|PDT)\)?$/i, '');
   const times = time.split(/\s*(?:-|–|—|\bto\b)\s*/i);
   const startKnown = timeCandidates(times[0], times.length === 2 && /[ap]\.?m\.?$/i.test(times[1])).length > 0;
   const endKnown = times.length === 2 && timeCandidates(times[1], /[ap]\.?m\.?$/i.test(times[0])).length > 0;
