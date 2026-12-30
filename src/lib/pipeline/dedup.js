@@ -142,7 +142,7 @@ const AGG_SELECT = `
  * @param {string}   normalizedDate  YYYY-MM-DD if known, else a raw/unparseable string
  * @returns {Promise<{ sameAccount: object[], crossAccount: object[] }>} ranked, capped candidates
  */
-export async function findCandidates({ incoming, hostUsernames, normalizedDate }) {
+export async function findCandidates({ incoming, hostUsernames, normalizedDate }, database = db) {
     const result = { sameAccount: [], crossAccount: [] };
     const hosts = (hostUsernames || []).filter(Boolean);
     if (hosts.length === 0) return result;
@@ -159,12 +159,15 @@ export async function findCandidates({ incoming, hostUsernames, normalizedDate }
         )`;
     const sameArgs = [...hosts];
     if (window) {
-        sameSql += ` AND e.event_date IN (${window.map(() => '?').join(', ')})`;
-        sameArgs.push(...window);
+        // Include normalized multi-day ranges overlapping the date window.
+        sameSql += ` AND (e.event_date IN (${window.map(() => '?').join(', ')})
+            OR (e.event_date GLOB '????-??-?? - ????-??-??'
+                AND substr(e.event_date, 1, 10) <= ? AND substr(e.event_date, 14, 10) >= ?))`;
+        sameArgs.push(...window, window[2], window[0]);
     }
     sameSql += ` AND NOT EXISTS (SELECT 1 FROM IGNORED_POST i WHERE i.post_id = e.event_id) GROUP BY e.event_id`;
 
-    const sameRows = (await db.execute({ sql: sameSql, args: sameArgs })).rows.map(hydrate).filter((event) => isEventActive(event));
+    const sameRows = (await database.execute({ sql: sameSql, args: sameArgs })).rows.map(hydrate).filter((event) => isEventActive(event));
     const sameAccountIds = new Set(sameRows.map((r) => r.event_id));
 
     result.sameAccount = sameRows
@@ -176,7 +179,7 @@ export async function findCandidates({ incoming, hostUsernames, normalizedDate }
     // ---- Cross-account path: only with a concrete date, and only on a strong title+location match
     // (this is the guard against look-alike-but-different events like the two "Shawarma Fest" posts). ----
     if (window) {
-        const crossRows = (await db.execute({
+        const crossRows = (await database.execute({
             sql: `${AGG_SELECT} WHERE e.event_date = ? AND NOT EXISTS (SELECT 1 FROM IGNORED_POST i WHERE i.post_id = e.event_id) GROUP BY e.event_id`,
             args: [normalizedDate],
         })).rows.map(hydrate).filter((event) => isEventActive(event));
