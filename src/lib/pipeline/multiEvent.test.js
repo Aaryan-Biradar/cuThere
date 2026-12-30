@@ -4,6 +4,31 @@ import { createClient } from '@libsql/client';
 import { createSnapshotStore } from './extractionSnapshot.js';
 import { processPost } from './main.js';
 
+test('stores each explicit listed date as a separate event', async () => {
+    const database = createClient({ url: 'file::memory:' });
+    try {
+        await database.execute('CREATE TABLE EVENT (event_id TEXT PRIMARY KEY)');
+        await database.execute('CREATE TABLE IGNORED_POST (post_id TEXT PRIMARY KEY)');
+        const snapshots = createSnapshotStore(database);
+        await snapshots.initialize();
+        const written = [];
+        const options = {
+            database,
+            fetchImage: async () => new Response(new Uint8Array([1]), {headers:{'content-type':'image/jpeg'}}),
+            classify: async () => true,
+            extract: async () => [{eventName:'Club', date:'January 5, 12, 2099', time:'All day'}],
+            candidatesFor: async () => ({sameAccount:[], crossAccount:[]}),
+            upload: async () => ({url:'https://example.test/flyer'}),
+            retry: async fn => fn(),
+            writeEvent: async (event, id) => { written.push([id, event.date]); await database.execute({sql:'INSERT INTO EVENT VALUES (?)',args:[id]}); },
+        };
+        const post = {id:'listed',timestamp:'2026-12-01T12:00:00Z',displayUrl:'https://example.test/flyer',ownerUsername:'club',url:'https://example.test/post'};
+        assert.equal(await processPost(post, snapshots, options), 'inserted');
+        assert.deepEqual(written, [['listed','2099-01-05'], ['listed:event:1','2099-01-12']]);
+        assert.equal(await processPost(post, snapshots, options), 'existing');
+    } finally { database.close(); }
+});
+
 test('resumes a partially written multi-event post without duplicates or expired events', async () => {
     const database = createClient({ url: 'file::memory:' });
     try {
