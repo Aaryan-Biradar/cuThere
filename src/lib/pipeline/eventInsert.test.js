@@ -14,6 +14,16 @@ test('expands explicit nonconsecutive dates and filters ended occurrences', () =
     assert.equal(expandExplicitDates({ date: 'January 5, 2027' })[0].date, '2027-01-05');
 });
 
+test('expands yearless lists and filters each occurrence after normalization', () => {
+    const normalize = date => expandExplicitDates({ date, time: '4PM - 7PM' })
+        .map(event => ({ ...event, date: normalizeEventDate(december, event.date) }));
+    const events = normalize('December 20, January 5, 12');
+    assert.deepEqual(events.map(event => event.date), ['2026-12-20', '2027-01-05', '2027-01-12']);
+    assert.deepEqual(events.filter(event => isEventActive(event, Date.parse('2026-12-27T12:00:00Z'))).map(event => event.date), ['2027-01-05', '2027-01-12']);
+    assert.equal(expandExplicitDates({ date: 'February 30, March 1' })[0].date, 'February 30, March 1');
+    assert.equal(expandExplicitDates({ date: 'January 5, 2027' })[0].date, '2027-01-05');
+});
+
 test('normalizes an upcoming winter event without rolling spring recaps forward', () => {
     assert.equal(normalizeEventDate(december, 'January 15'), '2027-01-15');
     assert.equal(normalizeEventDate(december, 'April 5'), '2026-04-05');

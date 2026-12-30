@@ -6,7 +6,25 @@ import { buildHosts, hostLinkStatements, resolveCategoryIds } from './hosts.js';
 export function expandExplicitDates(event) {
     const value = typeof event?.date === 'string' ? event.date.trim() : '';
     const match = /^([a-z]+)\.?\s+(\d{1,2}(?:\s*,\s*\d{1,2})*)\s*,\s*(\d{4})$/i.exec(value);
-    if (!match) return [event];
+    if (!match) {
+        // A list without a year is normalized later using the post timestamp.
+        const parts = value.split(/\s*,\s*/);
+        if (parts.length < 2) return [event];
+        let month = null;
+        const dates = [];
+        for (const part of parts) {
+            const item = /^(?:([a-z]+)\.?\s+)?(\d{1,2})(?:st|nd|rd|th)?$/i.exec(part);
+            if (!item) return [event];
+            if (item[1]) month = item[1];
+            if (!month || !/^(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)$/i.test(month)) return [event];
+            const day = Number(item[2]);
+            const monthIndex = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(month.slice(0, 3).toLowerCase());
+            const check = new Date(Date.UTC(2000, monthIndex, day));
+            if (day < 1 || check.getUTCMonth() !== monthIndex || check.getUTCDate() !== day) return [event];
+            dates.push(`${month} ${day}`);
+        }
+        return [...new Set(dates)].map(date => ({ ...event, date }));
+    }
     const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
     const name = match[1].toLowerCase();
     const month = months.findIndex(item => item === name || item.slice(0, 3) === name);
